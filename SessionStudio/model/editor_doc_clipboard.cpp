@@ -6,7 +6,7 @@
 
 namespace {
 constexpr float kKeyEps = 1e-3f;
-constexpr float kFrame = 1.f / 30.f;   // the timeline's frame (30 per second, like the game's recordings)
+constexpr float kFrame = 1.f / 60.f;   // the timeline's grid (60 per second since 2026-12-02; the game's recordings stay at 30)
 float SnapFrame(float t) { return std::round(t / kFrame) * kFrame; }
 }
 

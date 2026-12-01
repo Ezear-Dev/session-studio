@@ -87,7 +87,7 @@ inline const ImU32 kColGhost = IM_COL32(91, 140, 255, 90);   // theme::Ghost
 inline const ImU32 kColTrack = IM_COL32(61, 190, 124, 255);   // theme::Good
 // redesign step 1: the old names now point at the theme palette (ui_theme.h)
 inline const ImVec4 kOk = theme::Good, kWarn = theme::Warn, kDim = theme::Text3;
-inline constexpr float kFrame = 1.f / 30.f;
+inline constexpr float kFrame = 1.f / 60.f;   // the timeline's grid (2026-12-02: 60 per second, was 30)
 
 inline const char* StateTitle(uint32_t s) {
     switch (s) {

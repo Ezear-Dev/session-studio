@@ -187,7 +187,7 @@ in each bone's local space, the pelvis offset is in cm in component space (Z up)
   clavicle and part of the twist to the wrist, hand kept in place.
 - **Mirror** a bone's pose to the other side; **Copy to another variant** (left / right swapped when needed).
 - **Timeline**: groups by limb (unfold for single bones), select / Shift / box select, drag keys, delete, interpolation,
-  zoom (Ctrl + wheel, or wheel on the ruler), pan (Shift + wheel, middle drag), Home / End, frame step (arrows), 30 fps.
+  zoom (Ctrl + wheel, or wheel on the ruler), pan (Shift + wheel, middle drag), Home / End, frame step (arrows), keys snap to a 1/60 s grid.
   Editor playback: **Loop** (L; editor only, the clip file is unchanged) and speed x1 / x0.5 / x0.25.
   **Empty rows too** also lists the bones without keys.
 - **Copy the game's pose**: copies the recorded game pose at the "Game" slider time to the playhead, for the picked
@@ -223,7 +223,7 @@ The editor reads `SessionAnimLoader.native.log` to show the game state and the r
 
 - Grinds, grabs: not detected reliably. Walking / running: work in progress. Powerslide: not checked.
 - The hook depends on this game build: after a game update the DLL may refuse to install (logged, nothing breaks).
-- The editor shows a mannequin or the bones, not your skater's body, and the game adds its own physics and blending.
+- The editor shows a character model (`body.glb`), a built-in mannequin or the bones, not your own skater, and the game adds its own physics and blending.
 - Other players see your clips only with Session Anim Loader and identical clip files.
 
 ## Licence

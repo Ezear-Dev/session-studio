@@ -52,7 +52,7 @@ void TimeView::Follow(float t, float dur, float where) {
 }
 
 float RulerStep(float pxPerSec, float minPx) {
-    static const float kSteps[] = {1.f / 30.f, 2.f / 30.f, 0.1f, 0.25f, 0.5f, 1.f, 2.f, 5.f, 10.f};
+    static const float kSteps[] = {1.f / 60.f, 1.f / 30.f, 2.f / 30.f, 0.1f, 0.25f, 0.5f, 1.f, 2.f, 5.f, 10.f};
     for (float s : kSteps) if (s * pxPerSec >= minPx) return s;
     return 10.f;
 }
