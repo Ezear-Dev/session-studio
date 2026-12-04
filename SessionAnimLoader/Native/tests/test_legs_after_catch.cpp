@@ -66,6 +66,7 @@ TEST(legs_after_catch_in_the_player) {
 
 TEST(legs_after_catch_is_on_by_default_for_new_late_flip_clips_only) {
     CHECK(IsLateFlip("Late_Front_KickFlip") && IsLateFlip("late_backfoot_heelflip"));
+    CHECK(IsLateFlip("RF_BS_Late_ShuvIt") && IsLateFlip("lf_fs_late_shuvit") && !IsLateFlip("BS_ShoveIt"));
     CHECK(!IsLateFlip("KickFlip") && !IsLateFlip("Late_BackFoot_Ollie") && !IsLateFlip("Late_Front_OllieNorth") && !IsLateFlip(""));
     EditorDoc d;
     FigureVariant v; v.state = ST_Trick; v.trick = "Late_Front_KickFlip"; v.stance = STANCE_Fakie;

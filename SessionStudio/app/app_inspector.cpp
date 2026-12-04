@@ -263,7 +263,7 @@ void App::InspectorClip() {
         if (doc_.HasOldLandingPart()) ImGui::TextColored(kWarn, "%s", "This clip holds an old built-in landing: it no longer follows the ground. Pose the landing after the violet line instead.");
         bool legs = doc_.clip().legsAfterCatch;   // v0.28
         if (ui::Switch("##legscatch", &legs, "Move the legs after the catch")) doc_.SetLegsAfterCatch(legs);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Off: from the catch on (the landing part of the ribbon), the game takes the legs back.\nOn: your keys keep moving the legs until the end of the trick. In game the feet may then\nleave the board: check it there. On by default for new late flip clips. Needs the mod v0.28.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Off: from the catch on (the landing part of the ribbon), the game takes the legs back.\nOn: your keys keep moving the legs until the end of the trick. In game the feet may then\nleave the board: check it there. On by default for new late flip and late shove-it clips. Needs the mod v0.28.");
         const bool can = doc_.GroundAt() > 0.f;
         if (!can) {   // on its own line: it was cut at the panel edge
             ImGui::TextDisabled("%s", "(landing not recorded)");

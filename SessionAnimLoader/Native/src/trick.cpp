@@ -117,6 +117,10 @@ std::string TrickDisplay(const std::string& base) {
         r = foot.second + (rest == "kickflip" ? std::string("KickFlip") : rest == "heelflip" ? std::string("HeelFlip") : base.substr(prefix.size()));
         break;
     }
+    // late shove-its are spelled the other way round ("RF_BS_Late_ShuvIt" -> "Late Back Foot BS Shuv")
+    for (const auto& foot : {std::make_pair("lf_", "Late Front Foot "), std::make_pair("rf_", "Late Back Foot ")})
+        for (const char* dir : {"bs", "fs"})
+            if (low == std::string(foot.first) + dir + "_late_shuvit") r = foot.second + std::string(dir[0] == 'b' ? "BS" : "FS") + " Shuv";
     for (char& c : r) if (c == '_') c = ' ';
     return r;
 }
@@ -143,6 +147,7 @@ std::string OtherFoot(const std::string& trick) {
 bool IsLateFlip(const std::string& base) {
     const std::string low = Lower(base);
     auto ends = [&](const char* e) { const std::string t = e; return low.size() > t.size() && low.compare(low.size() - t.size(), t.size(), t) == 0; };
+    if (ends("_late_shuvit")) return true;   // owner, 2026-12-04: late shove-its like late flips
     return low.compare(0, 5, "late_") == 0 && (ends("kickflip") || ends("heelflip"));
 }
 
@@ -254,19 +259,23 @@ const std::vector<CatalogTrick>& TrickCatalog() {
         {"RGS_Impossible", "Flips"}, {"SWS_Impossible", "Flips"}, {"FKS_Impossible", "Flips"},
         {"RGS_Pressure_HardFlip", "Flips"}, {"SWS_Pressure_HardFlip", "Flips"}, {"RGS_Pressure_HeelFlip", "Flips"},
         {"RGS_Pressure_KickFlip", "Flips"}, {"SWS_Pressure_KickFlip", "Flips"},
+        {"RGS_Pressure", "Flips"}, {"RGS_Pressure360", "Flips"}, {"RGS_Pressure_HardFlip_360", "Flips"},
         // shove-its
         {"RGS_BS_ShoveIt", "Shove-its"}, {"FKS_BS_ShoveIt", "Shove-its"}, {"RGS_BS_PopShuvIt", "Shove-its"}, {"RGS_BS_ShoveIt_360", "Shove-its"},
         {"RGS_FS_ShoveIt", "Shove-its"}, {"NLS_FS_ShoveIt", "Shove-its"}, {"RGS_FS_ShoveIt_360", "Shove-its"},
         {"RGS_BS_PopShuvIt360", "Shove-its"}, {"NLS_FS_PopShuvIt", "Shove-its"},
         {"RGS_FS_PopShuvIt360", "Shove-its"}, {"SWS_FS_PopShuvIt360", "Shove-its"},
-        // late tricks: only names the game has really sent to the mod (logs up to 2026-11-27). The former LF / RF
-        // entries came from another mod's list of asset names and were never sent.
+        // late tricks: only names the game has really sent to the mod (logs up to 2026-12-04). The former Late_LF /
+        // Late_RF entries came from another mod's list of asset names and were never sent.
         {"RGS_Late_Front_KickFlip", "Late tricks"}, {"RGS_Late_Front_HeelFlip", "Late tricks"},
         {"RGS_Late_BackFoot_KickFlip", "Late tricks"}, {"RGS_Late_BackFoot_Heelflip", "Late tricks"},
         {"RGS_Late_BackFoot_Ollie", "Late tricks"}, {"SWS_Late_Front_OllieNorth", "Late tricks"},
         // the other stances the game has sent (their names are read in game, see TrickNames)
         {"SWS_Late_BackFoot_KickFlip", "Late tricks"}, {"SWS_Late_Front_KickFlip", "Late tricks"},
         {"FKS_Late_Front_KickFlip", "Late tricks"}, {"SWS_Late_BackFoot_Heelflip", "Late tricks"},
+        // late shove-its (sent 2026-12-04, normal stance only: how switch / fakie name the foot is not known yet)
+        {"RGS_LF_BS_Late_ShuvIt", "Late tricks"}, {"RGS_LF_FS_Late_ShuvIt", "Late tricks"},
+        {"RGS_RF_BS_Late_ShuvIt", "Late tricks"}, {"RGS_RF_FS_Late_ShuvIt", "Late tricks"},
     };
     return k;
 }

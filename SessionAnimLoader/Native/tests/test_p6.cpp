@@ -29,13 +29,14 @@ TEST(p6_catalogue_has_the_real_trick_names) {
         return std::string();
     };
     for (const char* late : {"Late_Front_KickFlip", "Late_Front_HeelFlip", "Late_BackFoot_KickFlip", "Late_BackFoot_Heelflip",
-                             "Late_BackFoot_Ollie", "Late_Front_OllieNorth"})
+                             "Late_BackFoot_Ollie", "Late_Front_OllieNorth",
+                             "LF_BS_Late_ShuvIt", "LF_FS_Late_ShuvIt", "RF_BS_Late_ShuvIt", "RF_FS_Late_ShuvIt"})
         CHECK(category(late) == "Late tricks");
     CHECK(category("Late_LF_OllieNorth").empty() && category("Late_RF_NollieSouth").empty());   // never sent by the game
     // asset names, never sent: the game calls the nollie "NLS_Ollie" and "NLS_ShittyOllie" (probe dumps of 11-23);
     // ShittySwitchOllie is inferred (no dump; logs and recordings only show SWS_ShittyOllie)
     for (const char* dead : {"Nollie", "ShittyNollie", "ShittySwitchOllie"}) CHECK(category(dead).empty());
-    for (const char* flip : {"Impossible", "Pressure_HardFlip", "Pressure_HeelFlip"}) CHECK(category(flip) == "Flips");
+    for (const char* flip : {"Impossible", "Pressure_HardFlip", "Pressure_HeelFlip", "Pressure", "Pressure360", "Pressure_HardFlip_360"}) CHECK(category(flip) == "Flips");
     for (const char* shove : {"BS_PopShuvIt360", "FS_PopShuvIt", "FS_PopShuvIt360", "FS_ShoveIt", "FS_ShoveIt_360"})
         CHECK(category(shove) == "Shove-its");
 }
@@ -46,6 +47,8 @@ TEST(p6_late_flip_titles_are_the_ones_on_screen) {
     CHECK(TrickDisplay("Late_Front_KickFlip") == "Late Front Foot KickFlip");
     CHECK(TrickDisplay("late_front_heelflip") == "Late Front Foot HeelFlip");
     CHECK(TrickDisplay("Late_BackFoot_Ollie") == "Late Back Foot Ollie");
+    CHECK(TrickDisplay("RF_BS_Late_ShuvIt") == "Late Back Foot BS Shuv");
+    CHECK(TrickDisplay("LF_FS_Late_ShuvIt") == "Late Front Foot FS Shuv");
     CHECK(TrickDisplay("BS_ShoveIt_360") == "BS ShoveIt 360");   // the other tricks are unchanged
 }
 

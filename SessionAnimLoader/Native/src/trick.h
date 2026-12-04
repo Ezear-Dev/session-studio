@@ -77,7 +77,8 @@ public:
 private:
     std::map<std::string, std::pair<std::string, std::string>> byLower_;   // lower full -> (full as written, shown)
 };
-// a late flip ("Late_Front_KickFlip", "Late_BackFoot_Heelflip"...; not the late ollies)
+// a late flip ("Late_Front_KickFlip", "Late_BackFoot_Heelflip"...) or late shove-it ("RF_BS_Late_ShuvIt"); not the
+// late ollies
 bool IsLateFlip(const std::string& base);
 // 2026-11-27: the same move in another stance, as the game shows it. In switch and fakie the game shows a late flip
 // with the other foot than its internal name ("SWS_Late_BackFoot_KickFlip" = "Switch Late Front Foot Flip"), so going

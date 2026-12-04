@@ -137,7 +137,7 @@ in each bone's local space, the pelvis offset is in cm in component space (Z up)
 | `play.loop` | bool | loop (ground states only; tricks never loop) |
 | `play.hold` | bool | a single pose all the time (held pose) |
 | `play.ratioRange` | `[a, b]` | ManualRatio range mapped to the clip (drive `ManualRatio`) |
-| `play.legsAfterCatch` | bool, optional | trick clips, mod v0.28: the keys move the legs after the catch too (absent = off: the game takes the legs back). Clip settings > "Move the legs after the catch"; on by default for new late flip clips. The preview does not show whether the feet stay on the board in game |
+| `play.legsAfterCatch` | bool, optional | trick clips, mod v0.28: the keys move the legs after the catch too (absent = off: the game takes the legs back). Clip settings > "Move the legs after the catch"; on by default for new late flip and late shove-it clips. The preview does not show whether the feet stay on the board in game |
 | `play.markers` | `{air, catch, land, ground}` s | trick clips: the game's events in the recording (written by the editor) |
 | `play.landing`, `play.groundAt` | s | obsolete (lot 5 landing part): read, ignored by the player, split by the converter |
 | `play.dismount` | s | riding clips: the part played once when the feet leave the board |
