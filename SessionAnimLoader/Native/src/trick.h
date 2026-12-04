@@ -98,3 +98,5 @@ std::string TrickCardTitle(const std::string& base, const TrickNames* read);
 // that is not here has no card, so add it here (recordings and clips of it are kept on disk).
 struct CatalogTrick { const char* full; const char* category; };
 const std::vector<CatalogTrick>& TrickCatalog();
+// v0.32: the grinds, by the name GetCurrentGrindName() gave in our own game log (2026-12-04: backside only so far)
+const std::vector<const char*>& GrindCatalog();

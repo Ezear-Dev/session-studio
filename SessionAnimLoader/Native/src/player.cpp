@@ -299,7 +299,10 @@ int Player::Apply(FTr* cs, int n, const ClipSet* set, const GameState& gs, float
         const bool differs = !C || C->clip != win || C->dis != wantDis || (win && C->mirrored != wantMirror);
         if (curBase && winBase && differs && !newPop && !wantDis) {
             bool keep = false;
-            if (!win) { gapT_ += dt; keep = gapT_ < kGap; pend_ = nullptr; pendT_ = 0.f; }
+            // 2026-12-04: not after a grind: the skater is really off the rail, and holding the clip put its release on
+            // the touchdown (a jolt)
+            const bool leftGrind = (C->clip->states & ST_Grind) && !gs.grind;
+            if (!win) { gapT_ += dt; keep = !leftGrind && gapT_ < kGap; pend_ = nullptr; pendT_ = 0.f; }
             else {
                 gapT_ = 0.f;
                 if (pend_ != win) { pend_ = win; pendT_ = 0.f; }

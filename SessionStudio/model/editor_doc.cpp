@@ -185,6 +185,11 @@ void EditorDoc::ApplyFigureDefaults(Clip& c, const FigureVariant& v) const {
         // 2026-11-26: new trick and landing clips have their start / end locked to the game's pose (can be turned off)
         if (v.state == ST_Trick || v.state == ST_Landing) SetClipExtraBool(c, "lockEnds", true);
     }
+    // 2026-12-04 (owner): a grind clip is ready to pose: a held pose, as long as the recording
+    if (v.state == ST_Grind) {
+        c.hold = true;
+        if (HasFigure() && variant_ == v && FigureDuration() > 0.f) c.duration = FigureDuration();
+    }
     // 2026-11-25: walking follows the game's steps: one clip = one stride of the recording (cycle drive)
     if ((v.state == ST_Walking || v.state == ST_Running) && HasFigure() && variant_ == v && hasCycle_) {   // running too
         c.drive = Drive::Cycle;

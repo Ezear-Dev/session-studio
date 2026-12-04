@@ -31,7 +31,7 @@ std::string FigureToJson(const FigureRec& r);
 // Rejects: empty figure name, bones <= 0, fewer than 2 frames, inconsistent sizes, unreadable JSON.
 bool ParseFigure(const std::string& text, FigureRec& out, std::string& err);
 
-// bones whose local position is recorded: the pelvis and the board skeleton (SKXX_*)
+// bones whose local position is recorded: Master, Root, the pelvis and the board skeleton (SKXX_*)
 bool IsPositionBone(const std::string& name);
 
 class FigureRecorder {

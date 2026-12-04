@@ -36,7 +36,7 @@ multiplayer only. ExpandedTricks is optional.
   - multiplayer through SessionOpenMP (tried with two players on an earlier version). To see another player's
     animation, you need a copy of their clip file: put it in `Mods\SessionAnimLoader\clips\others\` (any file name, a
     clip is recognised by its content). Clips in `others\` are played on that player's skater only, never on yours.
-- **Not supported yet:** grinds and grabs. Powerslide is not checked.
+- **Not supported yet:** grabs. Grinds are new in v0.32 and little tested. Powerslide is not checked.
 
 A game update can stop the mod from hooking in. It then refuses without breaking anything: wait for a new version.
 

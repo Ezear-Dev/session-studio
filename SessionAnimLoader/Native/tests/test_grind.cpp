@@ -40,3 +40,25 @@ TEST(grind_editor_variant_of_a_clip) {
     CHECK(d.states == ST_Grind && d.trick == "Feeble" && d.trickHash == TrickHash("Feeble"));
     CHECK(VariantTitle(v).rfind("Grind Feeble", 0) == 0);
 }
+
+TEST(grind_catalogue_names_make_cards_and_keys) {
+    CHECK(GrindCatalog().size() == 14);
+    for (const char* g : GrindCatalog()) {
+        FigureVariant v; v.state = ST_Grind; v.trick = g;
+        FigureVariant b;
+        CHECK(ParseFigureKey(FigureKey(v), b) && b == v);
+    }
+    CHECK(TrickDisplay("BS_50-50") == "BS 50-50");
+    CHECK(TrickDisplay("BS_Over_Willy") == "BS Over Willy");
+}
+
+TEST(grind_new_clip_is_a_held_pose) {
+    EditorDoc doc;
+    FigureVariant v; v.state = ST_Grind; v.trick = "BS_Smith";
+    doc.NewClip(v);
+    CHECK(doc.clip().hold);
+    CHECK(doc.clip().loop);
+    FigureVariant m; m.state = ST_Manual;
+    doc.NewClip(m);
+    CHECK(!doc.clip().hold);   // the other loops are unchanged
+}

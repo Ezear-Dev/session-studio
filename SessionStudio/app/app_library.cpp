@@ -138,7 +138,7 @@ void App::LibraryTricks(const std::vector<LibCard>& cards, const std::function<v
     f.recordedOnly = browseRecOnly_;
     f.withClipsOnly = browseClipsOnly_;
     ImGui::BeginChild("##liste", ImVec2(0, 0), ImGuiChildFlags_None);
-    // 2026-11-25 (user): grabs set aside; grinds parked (one shared recording), so neither is listed
+    // 2026-11-25 (user): grabs set aside, so they are not listed (grinds: listed since v0.32)
     const float gap = std::round(fs * 0.6f), avail = ImGui::GetContentRegionAvail().x;
     const int cols = std::max(1, (int)((avail + gap) / (fs * 9.f + gap)));
     const float cw = std::floor((avail - gap * (cols - 1)) / cols), ch = std::round(fs * 6.6f);

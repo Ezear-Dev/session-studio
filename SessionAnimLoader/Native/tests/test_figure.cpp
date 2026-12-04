@@ -69,7 +69,9 @@ TEST(figure_parse_rejects_bad) {
 
 TEST(position_bones) {
     CHECK(IsPositionBone("AMXX_Pelvis") && IsPositionBone("SKXX_SkateSkel_Flipper"));
-    CHECK(!IsPositionBone("AMXX_L_Calf") && !IsPositionBone("AMXX_Root"));
+    CHECK(!IsPositionBone("AMXX_L_Calf"));
+    // 2026-12-04: the skeleton's top bones move in some grinds (Smith, Feeble): the whole body and the board bones with them
+    CHECK(IsPositionBone("AMXX_Master") && IsPositionBone("AMXX_Root"));
 }
 
 TEST(recorder_records_three_seconds_at_30fps) {

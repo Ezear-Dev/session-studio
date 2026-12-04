@@ -10,7 +10,9 @@ JValue Arr() { JValue j; j.t = JValue::Arr; return j; }
 bool Fail(std::string& err, const std::string& m) { err = m; return false; }
 } // namespace
 
-bool IsPositionBone(const std::string& n) { return n == "AMXX_Pelvis" || n.rfind("SKXX_", 0) == 0; }
+// 2026-12-04: + Master and Root: in some grinds the game moves them, and the body and the board bones (children of
+// Master) moved with them, under the visible board, in the editor only
+bool IsPositionBone(const std::string& n) { return n == "AMXX_Pelvis" || n == "AMXX_Master" || n == "AMXX_Root" || n.rfind("SKXX_", 0) == 0; }
 
 std::string FigureToJson(const FigureRec& r) {
     JValue root; root.t = JValue::Obj;

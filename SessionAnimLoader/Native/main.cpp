@@ -49,7 +49,7 @@ using Lua = RC::LuaMadeSimple::Lua;
 
 namespace {
 
-constexpr int kVersion = 31;
+constexpr int kVersion = 32;
 constexpr int SKM_CST = 0x4b0;    // USkinnedMeshComponent::ComponentSpaceTransformsArray[2] (0x10 apart)
 constexpr int SKM_EDIT = 0x4f0;   // USkinnedMeshComponent::CurrentEditableComponentTransforms
 constexpr int VT_FBT = 0x938;     // FinalizeBoneTransform slot in the skater mesh vtable
@@ -741,7 +741,7 @@ int nSetTrick(const Lua& lua) {
     return 1;
 }
 
-// ASN_SetGrind(name): the grind the skater is on (the game's _replicatedGrindName), "" when unknown. Sent when it changes.
+// ASN_SetGrind(name): the grind the skater is on (the game's GetCurrentGrindName), "" when unknown. Sent when it changes.
 int nSetGrind(const Lua& lua) {
     std::string name;
     ArgStr(lua, name);
@@ -900,7 +900,7 @@ int nSetState(const Lua& lua) {
         gs.groundStance = gs.sw ? STANCE_Switch : STANCE_Normal;
         if (gs.crouch) gs.groundStance = fp == 1 ? STANCE_Normal : fp == 2 ? STANCE_Fakie : fp == 3 ? STANCE_Nollie : fp == 4 ? STANCE_Switch : gs.groundStance;
         gs.dismount = !onBoard && !gs.kickflip && now - s_offAt < kDismountWindow;
-        gs.figShort = gs.crouch || gs.landing || gs.pushing || gs.dismount;
+        gs.figShort = gs.crouch || gs.landing || gs.pushing || gs.dismount || gs.grind;   // grinds: 0.4-1 s in the logs
         // one line when the base pose changes (with FootPositionType, to learn the fakie / nollie values)
         static int s_prevBase = -1, s_prevFoot = -99;
         const int base = gs.onFoot ? 1 : gs.riding ? 2 : gs.crouch ? 3 : gs.landing ? 4 : gs.walking ? 5 : gs.pushing ? 6 : gs.running ? 7 : 0;
@@ -933,7 +933,7 @@ int nSetState(const Lua& lua) {
         else if (gs.crouch) { fv.state = ST_Crouch; fv.stance = gs.groundStance; }
         else if (gs.landing) { fv.state = ST_Landing; fv.stance = gs.groundStance; }
         else if (gs.noseManual) fv.state = ST_NoseManual;
-        else if (gs.grind) { fv.state = ST_Grind; fv.trick = g_grindName; }   // 2026-11-25: one recording per grind
+        else if (gs.grind) { fv.state = ST_Grind; fv.trick = g_grindName; have = !g_grindName.empty(); }   // one recording per grind, none while unnamed
         else if (gs.powerslide) fv.state = ST_Powerslide;
         else if (gs.grab) fv.state = ST_Grab;
         else have = false;

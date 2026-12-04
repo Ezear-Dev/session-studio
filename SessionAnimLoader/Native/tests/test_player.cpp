@@ -308,3 +308,28 @@ TEST(player_current_name_survives_freed_clipset) {   // I4
     delete set;
     CHECK(std::strcmp(p->CurrentClipName(), "a") == 0);
 }
+
+// 2026-12-04: leaving a grind is real (the skater is in the air): its clip starts to leave at once. Holding it for
+// kGap made the release fall on the touchdown (owner: a jolt at every grind exit).
+TEST(player_grind_exit_does_not_hold_the_clip) {
+    auto p = NewPlayer();
+    ClipSet set; set.generation = 1;
+    set.clips.push_back(MkClip("g", ST_Grind, Mode::Additive, kLUpper, QFromRotatorDeg(0, 0, 40)));
+    GameState on = GS(false, false);
+    on.grind = true;
+    std::vector<FTr> cs;
+    for (int f = 0; f < 60; f++) { cs = R().ref; p->Apply(cs.data(), R().n, &set, on, kDt); }
+    const float full = AngDeg(LocalOf(cs, kLUpper), GameLocal(kLUpper));
+    CHECK(full > 35.f);
+    float prev = full, worst = 0.f;
+    for (int f = 0; f < 6; f++) {   // 0.1 s in the air, no state
+        cs = R().ref;
+        p->Apply(cs.data(), R().n, &set, GS(false, false), kDt);
+        const float a = AngDeg(LocalOf(cs, kLUpper), GameLocal(kLUpper));
+        if (prev - a > worst) worst = prev - a;
+        prev = a;
+    }
+    CHECK(std::strcmp(p->CurrentClipName(), "") == 0);   // already leaving
+    CHECK(prev < full - 1.f);
+    CHECK(worst < 6.f);                                  // smoothly, no snap
+}

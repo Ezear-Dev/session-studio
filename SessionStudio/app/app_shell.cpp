@@ -395,7 +395,7 @@ void App::WelcomeWindow() {   // redesign step 7: a card like the dialogs (a pla
             ImGui::TextWrapped("%s", steps[i]);
         }
         ImGui::Dummy(ImVec2(0.f, fs * 0.1f));
-        ImGui::TextColored(theme::Text3, "%s", "Not supported yet: grinds, grabs, walking and running (in progress). Powerslide not checked yet.");
+        ImGui::TextColored(theme::Text3, "%s", "Not supported yet: grabs, walking and running (in progress). Powerslide not checked yet.");
         ImGui::PopTextWrapPos();
 
         // ---- footer: a hint on the left, the buttons on the right

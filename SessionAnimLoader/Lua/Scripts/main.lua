@@ -7,7 +7,7 @@
 -- Results: [SessionAnimLoader] lines in UE4SS.log + SessionAnimLoader.native.log next to the exe.
 -- Rules: everything runs in the per-frame hook (game thread), the keys only raise a flag.
 
-local VERSION = "v0.31"
+local VERSION = "v0.32"
 local TAG = "[SessionAnimLoader] "
 local HOOK_FN = "/Script/SessionGame.SkaterCharacterBase:GetSkateboardingAnimParams"
 
@@ -464,20 +464,41 @@ local function frame(ctx)
     -- game state -> C++ (every frame)
     local manual, nose, goofy, sw, ratio, kf, serial, phase, grind, pslide, grab, onBoard, grounded, crank, landing, footPos, speed, pushing = readState(now)
     if manual ~= nil then
-        -- 2026-11-25: which grind (crooked, smith, feeble...): the skater's _replicatedGrindName, sent when it changes
+        -- v0.32: which grind (crooked, smith, feeble...), sent when it changes. GetCurrentGrindName() is the source;
+        -- _replicatedGrindName (v0.15) stayed empty offline and is only a fallback.
         local gname = ""
         if grind then
-            gname = tostring(q(function() return sk._replicatedGrindName:ToString() end, "") or "")
-            if gname == "None" then gname = "" end
+            local function text(f)
+                local s = tostring(q(f, "?") or "")   -- "?" = the read failed
+                return s == "None" and "" or s
+            end
+            local cur = text(function() return sk:GetCurrentGrindName():ToString() end)
+            local rep = text(function() return sk._replicatedGrindName:ToString() end)
+            local seen = cur .. "|" .. rep
+            if seen ~= P.grindSeen then
+                P.grindSeen = seen
+                local idx = tonumber(q(function() return P.inst.GrindAnimSetIndex end, -1)) or -1
+                local lip = q(function() return P.inst.IsGrindingInLiptrick end, false) == true
+                log(string.format("grind: name '%s' (replicated '%s'), GrindAnimSetIndex %d, liptrick %s", cur, rep, idx, tostring(lip)))
+            end
+            if cur ~= "" and cur ~= "?" then gname = cur
+            elseif rep ~= "" and rep ~= "?" then gname = rep
+            else gname = P.grindName or "" end   -- an empty frame inside a grind keeps the last name
+            -- the game still gives the PREVIOUS grind's name for 0.1 to 0.17 s (log of 2026-12-04): wait 0.2 s
+            -- (a grind that comes back within 0.15 s under the same name is the same one: no wait)
+            if not P.grindAt then
+                local back = P.grindEnd and os.clock() - P.grindEnd < 0.15 and gname == P.grindLast
+                P.grindAt = back and -1 or os.clock()
+            end
+            if os.clock() - P.grindAt < 0.2 then gname = "" end
+            if gname ~= "" then P.grindLast = gname end
+        else
+            if P.grindAt then P.grindEnd = os.clock() end
+            P.grindSeen, P.grindAt = nil, nil
         end
         if gname ~= P.grindName then
             P.grindName = gname
             pcall(function() ASN_SetGrind(gname) end)
-            if grind then
-                local idx = tonumber(q(function() return P.inst.GrindAnimSetIndex end, -1)) or -1
-                local lip = q(function() return P.inst.IsGrindingInLiptrick end, false) == true
-                log(string.format("grind: name '%s', GrindAnimSetIndex %d, liptrick %s", gname, idx, tostring(lip)))
-            end
         end
         local vz, dz, jok, popH = jumpState(sk)
         sendBoard()   -- 2026-11-27: just before ASN_SetState, which takes it

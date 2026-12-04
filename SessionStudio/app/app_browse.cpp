@@ -52,6 +52,14 @@ std::vector<LibCard> App::LibraryCards(std::vector<const Clip*>& clipPtrs) const
         e.category = t.category;
         entries.push_back(e);
     }
+    for (const char* g : GrindCatalog()) {
+        LibEntry e;
+        e.base.state = ST_Grind;
+        e.base.trick = g;
+        e.title = TrickDisplay(g);
+        e.category = "Grinds";
+        entries.push_back(e);
+    }
     clipPtrs.clear();
     for (auto& ci : clips_) if (ci.err.empty()) clipPtrs.push_back(&ci.clip);
     return BuildLibrary(entries, [&](const FigureVariant& v) { return FigureReady(v); }, clipPtrs);

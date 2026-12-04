@@ -240,6 +240,12 @@ std::string VariantTitle(const FigureVariant& v, const TrickNames* read) {
     return name + "  ·  " + StanceLabel(v.stance) + "  ·  " + (v.goofy ? "goofy" : "regular");
 }
 
+const std::vector<const char*>& GrindCatalog() {
+    static const std::vector<const char*> k = {"BS_50-50", "BS_Five0", "BS_Nosegrind", "BS_Crooked", "BS_Overcrook",
+        "BS_Smith", "BS_Feeble", "BS_Suski", "BS_Over_Willy", "BS_Boardslide", "BS_Lipslide", "BS_Noseslide", "BS_Tail", "BS_Blunt"};
+    return k;
+}
+
 const std::vector<CatalogTrick>& TrickCatalog() {
     static const std::vector<CatalogTrick> k = {
         // ollies
