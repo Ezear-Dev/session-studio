@@ -281,6 +281,32 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
                     c.boardFeet.slide[s][i] = (float)sl->a[i].n;
                 }
             }
+            const JValue* keys = f ? f->get("keys") : nullptr;
+            if (!keys) continue;
+            if (keys->t != JValue::Arr) return Fail(err, fld + ".keys: a list of keys is expected");
+            for (size_t i = 0; i < keys->a.size(); i++) {
+                const std::string field = fld + ".keys[" + std::to_string(i) + "]";
+                const JValue& key = keys->a[i];
+                if (key.t != JValue::Obj) return Fail(err, field + ": object expected");
+                const JValue* t = key.get("t");
+                if (!t || t->t != JValue::Num || !Finite(t->n) || t->n < 0 || (float)t->n > c.duration) return Fail(err, field + ".t: a time in [0, duration] expected");
+                double knee, turn, lift, slide[2] = {0, 0};
+                if (!OptNum(&key, "knee", 0, knee, err, field + ".knee") || !OptNum(&key, "turn", 0, turn, err, field + ".turn") ||
+                    !OptNum(&key, "lift", 0, lift, err, field + ".lift")) return false;
+                if (key.get("slide") && !NumArray(key.get("slide"), 2, slide, err, field + ".slide")) return false;
+                if (std::fabs(knee) > kKneeOutMax || std::fabs(turn) > kFootTurnMax || lift < -kTipLiftMax || lift > kHeelLiftMax ||
+                    std::fabs(slide[0]) > kFootSlideMax || std::fabs(slide[1]) > kFootSlideMax) return Fail(err, field + ": value out of range");
+                std::string interp;
+                if (!OptStr(&key, "interp", "smooth", interp, err, field + ".interp")) return false;
+                if (interp != "smooth" && interp != "linear" && interp != "step") return Fail(err, field + ".interp: 'smooth', 'linear' or 'step' expected");
+                PosKey a{(float)t->n, {(float)knee, (float)slide[0], (float)slide[1]}, interp == "smooth"};
+                a.step = interp == "step";
+                PosKey b = a;
+                b.v[0] = (float)turn; b.v[1] = (float)lift; b.v[2] = 0.f;
+                if (!c.feetA[s].empty() && !(a.t > c.feetA[s].back().t)) return Fail(err, field + ".t: t values must be strictly increasing");
+                c.feetA[s].push_back(a);
+                c.feetB[s].push_back(b);
+            }
         }
     }
     // unknown root fields: kept as they are (the editor writes them back on save)
@@ -386,6 +412,26 @@ std::string ClipToJson(const Clip& c) {
         const char* side[2] = {"left", "right"};
         const BoardFeet& b = c.boardFeet;
         for (int s = 0; s < 2; s++) {
+            if (!c.feetA[s].empty() && c.feetB[s].size() == c.feetA[s].size()) {   // keyed side: the keys alone
+                JValue keys = JArr();
+                for (size_t i = 0; i < c.feetA[s].size(); i++) {
+                    const PosKey &a = c.feetA[s][i], &r = c.feetB[s][i];
+                    JValue key = JObj();
+                    JPut(key, "t", JNum(a.t));
+                    JPut(key, "knee", JNum(a.v[0]));
+                    JValue sl = JArr();
+                    sl.a.push_back(JNum(a.v[1])); sl.a.push_back(JNum(a.v[2]));
+                    JPut(key, "slide", std::move(sl));
+                    JPut(key, "turn", JNum(r.v[0]));
+                    JPut(key, "lift", JNum(r.v[1]));
+                    JPut(key, "interp", JStr(a.step ? "step" : a.smooth ? "smooth" : "linear"));
+                    keys.a.push_back(std::move(key));
+                }
+                JValue f = JObj();
+                JPut(f, "keys", std::move(keys));
+                JPut(bf, side[s], std::move(f));
+                continue;
+            }
             if (!b.Side(s)) continue;
             JValue f = JObj();
             if (b.knee[s] != 0.f) JPut(f, "knee", JNum(b.knee[s]));
@@ -585,6 +631,19 @@ Quat EvalClipTrack(const Clip& c, const Track& tr, float t, bool loop) {
     }
     if (s >= n) return s ? EvalKeys(tr.keys.data(), s, le, le, loop) : QIdent;   // no dismount keys: the loop's end
     return EvalKeys(tr.keys.data() + s, n - s, t, c.duration, false);
+}
+BoardFeet EvalBoardFeet(const Clip& c, float t, bool loop) {
+    BoardFeet f = c.boardFeet;
+    for (int s = 0; s < 2; s++) {
+        if (c.feetA[s].empty()) continue;
+        float a[3], b[3];
+        EvalPelvis(c.feetA[s], t, c.duration, loop, a);
+        EvalPelvis(c.feetB[s], t, c.duration, loop, b);
+        f.knee[s] = a[0]; f.slide[s][0] = a[1]; f.slide[s][1] = a[2];
+        f.turn[s] = b[0]; f.lift[s] = b[1];
+        f.placed[s] = true;
+    }
+    return f;
 }
 void EvalClipPelvis(const Clip& c, float t, bool loop, float out[3]) {
     if (!(c.dismount > 0.f) || c.dismount >= c.duration) { EvalPelvis(c.pelvis, t, c.duration, loop, out); return; }

@@ -584,7 +584,7 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
         float lift = std::isfinite(f.lift[s]) ? f.lift[s] : 0.f;
         lift = lift > kHeelLiftMax ? kHeelLiftMax : lift < -kTipLiftMax ? -kTipLiftMax : lift;
         if (r.toe[s] < 0) lift = 0.f;
-        if (std::fabs(sl0) < 1e-3f && std::fabs(sl1) < 1e-3f && std::fabs(turn) < 1e-3f && std::fabs(lift) < 1e-3f) continue;
+        if (!f.placed[s] && std::fabs(sl0) < 1e-3f && std::fabs(sl1) < 1e-3f && std::fabs(turn) < 1e-3f && std::fabs(lift) < 1e-3f) continue;
         const FTr& Fb = cs[r.foot[s]];
         const float F0[3] = {Fb.px, Fb.py, Fb.pz};
         float T0[3] = {0.f, 0.f, 0.f};   // the toe as the game had it
@@ -700,6 +700,7 @@ BoardFeet MirrorBoardFeet(const FTr* cs, const PelvisRig& r, const BoardFeet& f)
     for (int s = 0; s < 2; s++) {
         const int o = 1 - s;
         m.knee[o] = f.knee[s];
+        m.placed[o] = f.placed[s];
         m.lift[o] = f.lift[s];   // a heel stays a heel
         m.snap = f.snap;
         float ax[3], ay[3], az[3], bx[3], by[3], bz[3];

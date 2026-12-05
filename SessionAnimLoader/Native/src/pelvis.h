@@ -44,7 +44,10 @@ struct BoardFeet {
     // 2026-12-05 (owner): "Feet snap the board" (on by default): the feet follow the deck (its plane, its kick, kept
     // on it). Off: the changes are made in the foot's own sole plane, nothing holds them on the deck.
     bool snap = true;
-    bool Side(int s) const { return knee[s] != 0.f || slide[s][0] != 0.f || slide[s][1] != 0.f || turn[s] != 0.f || lift[s] != 0.f; }
+    // 2026-12-05: a keyed side (never written; set by EvalBoardFeet): placed on the deck all along, also where its values
+    // pass through zero, else the foot jumped onto the deck as soon as a keyed value left zero
+    bool placed[2] = {false, false};
+    bool Side(int s) const { return placed[s] || knee[s] != 0.f || slide[s][0] != 0.f || slide[s][1] != 0.f || turn[s] != 0.f || lift[s] != 0.f; }
     bool Any() const { return Side(0) || Side(1); }
 };
 constexpr float kKneeOutMax = 60.f, kFootSlideMax = 30.f, kFootTurnMax = 90.f, kHeelLiftMax = 60.f, kTipLiftMax = 40.f;

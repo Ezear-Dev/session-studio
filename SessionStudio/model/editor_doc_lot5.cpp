@@ -69,7 +69,7 @@ void EditorDoc::SetKeyInterp(float t, int bone, int interp) {
         if (bone >= 0 && (int)i != only) continue;
         for (auto& k : clip_.tracks[i].keys) if (std::fabs(k.t - t) < kKeyEps) apply(k.smooth, k.step);
     }
-    if (bone < 0 || bone == PelvisBone()) for (auto& k : clip_.pelvis) if (std::fabs(k.t - t) < kKeyEps) apply(k.smooth, k.step);
+    for (std::vector<PosKey>* list : PosLists(bone)) for (auto& k : *list) if (std::fabs(k.t - t) < kKeyEps) apply(k.smooth, k.step);
 }
 
 int EditorDoc::KeyInterp(float t, int bone) const {
@@ -79,7 +79,7 @@ int EditorDoc::KeyInterp(float t, int bone) const {
         if (bone >= 0 && (int)i != only) continue;
         for (auto& k : clip_.tracks[i].keys) if (std::fabs(k.t - t) < kKeyEps) return of(k.smooth, k.step);
     }
-    if (bone < 0 || bone == PelvisBone()) for (auto& k : clip_.pelvis) if (std::fabs(k.t - t) < kKeyEps) return of(k.smooth, k.step);
+    for (const std::vector<PosKey>* list : PosLists(bone)) for (auto& k : *list) if (std::fabs(k.t - t) < kKeyEps) return of(k.smooth, k.step);
     return -1;
 }
 
@@ -92,7 +92,7 @@ std::vector<EditorDoc::KeyGroup> EditorDoc::KeyGroups(bool allEditable) const {
         const std::string& name = skel_.names[b];
         const int g = GroupIndex(name);
         if (g < 0) continue;
-        const bool shown = TrackOf(b) != nullptr || (allEditable && IsEditable(b));
+        const bool shown = TrackOf(b) != nullptr || (allEditable && IsEditable(b)) || HasFeetRow(b);
         if (!shown) continue;
         KeyGroup& G = groups[g];
         G.bones.push_back(b);

@@ -230,9 +230,11 @@ void App::InspectorBoardFeet() {
         if (doc_.HasPending()) Status("set or discard the pending change first (K)");
         else if (!doc_.SetFeetSnap(snap, t_)) Status("a leg is at the end of its reach (pelvis moved): check that foot, Ctrl+Z to go back");
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "On (default): pick a knee or a foot in the view; the feet slide, turn and lift on the board and stay on it.\nThe same for the whole clip.\nOff: pose the feet and knees freely, with keys, like the hands. They stay where you see them now.\nTurning it on again removes your leg keys (Ctrl+Z brings them back).\nThe game stays the real test: other mods move the body during grinds.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "On (default): pick a knee or a foot in the view; the feet slide, turn and lift on the board and stay on it.\nHeld pose: the same all the time. Not held: keyed at the playhead.\nOff: pose the feet and knees freely, with keys, like the hands. They stay where you see them now.\nTurning it on again keeps your pose.\nThe game stays the real test: other mods move the body during grinds.");
     ImGui::TextDisabled("%s", f.snap ? "Pick a knee or a foot in the view." : "Feet are free: pick a foot or a knee, drag it.");
-    if (f.snap && f.Any() && ImGui::SmallButton("Back to the game's feet")) { doc_.Checkpoint("feet on the board"); doc_.clip().boardFeet = BoardFeet{}; }
+    bool changed = HasBoardFeet(doc_.clip());
+    for (auto& tr : doc_.clip().tracks) changed = changed || IsLegBone(tr.bone);
+    if (changed && ImGui::SmallButton("Back to the game's feet")) doc_.ResetFeet();
     ImGui::TextDisabled("%s", "Needs the mod v0.32.");
     ImGui::Spacing();
 }

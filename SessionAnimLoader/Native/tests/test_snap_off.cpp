@@ -5,6 +5,7 @@
 #include "../src/pelvis.h"
 #include "../src/skeleton.h"
 #include "../../../SessionStudio/model/editor_doc.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <windows.h>
@@ -106,20 +107,65 @@ TEST(snap_off_animated_clip_keys_the_feet_over_time) {
     CHECK(D(moved[foot], start[foot]) > 4.f);
 }
 
-TEST(snap_back_on_gives_the_games_feet) {
+// 2026-12-05 (owner): turning the snap on again must not change the pose
+TEST(snap_back_on_keeps_the_pose) {
     EditorDoc d;
     CHECK(Open(d));
-    std::vector<FTr> game, now;
-    d.ComponentPose(0.f, game, false);
     d.SetFeetSnap(false, 0.f);
     d.SetPending(RIdx("AMXX_L_Thigh"), QFromRotatorDeg(0, 30, 0));
     d.CommitKey(0.f);
+    std::vector<FTr> posed, now;
+    d.ComponentPose(0.f, posed, false);
     d.SetFeetSnap(true, 0.f);
-    CHECK(d.BoardFeetOn() && d.clip().tracks.empty());
     d.ComponentPose(0.f, now, false);
-    CHECK(LegGap(game, now) < 0.01f);
-    CHECK(d.Undo());
-    CHECK(d.clip().tracks.size() == 1 && !d.clip().boardFeet.snap);
+    CHECK(d.BoardFeetOn() && d.clip().tracks.size() == 1 && !d.HasLockedTracks());
+    CHECK(LegGap(posed, now) < 0.01f);
+    d.SetFeetSnap(false, 0.f);
+    d.ComponentPose(0.f, now, false);
+    CHECK(LegGap(posed, now) < 0.01f);
+    d.SetFeetSnap(true, 0.f);
+    d.ResetFeet();
+    CHECK(d.clip().tracks.empty() && !HasBoardFeet(d.clip()));
+}
+
+// snap on with Held Pose off: the board handles key the settings over time
+TEST(feet_keys_written_by_the_handles_when_not_held) {
+    EditorDoc d;
+    CHECK(Open(d));
+    d.SetHold(false, 0.f);
+    const int foot = RIdx("AMXX_L_Foot");
+    d.BoardFootTurnBy(0, 20.f, 0.5f);
+    CHECK((d.KeyTimes(foot) == std::vector<float>{0.f, 0.5f}));
+    CHECK(d.FeetAt(0.f).turn[0] == 0.f && d.FeetAt(0.5f).turn[0] == 20.f);
+    CHECK(d.FeetAt(0.25f).turn[0] > 1.f && d.FeetAt(0.25f).turn[0] < 19.f);
+    CHECK(d.KeyTimes(RIdx("AMXX_R_Foot")).empty());
+    std::string err;
+    const std::string text = d.SaveText(err);
+    Clip back;
+    CHECK(!text.empty() && ParseClip(text, "g", back, err));
+    CHECK(back.feetA[0].size() == 2 && back.feetB[0].size() == 2 && back.feetA[1].empty());
+    CHECK(ClipToJson(back) == text);
+    CHECK_NEAR(EvalBoardFeet(back, 0.5f, true).turn[0], 20.0, 1e-3);
+    CHECK(d.MoveKeysBones({foot}, 0.5f, 0.8f));
+    CHECK(d.FeetAt(0.8f).turn[0] == 20.f);
+    d.DeleteKeysBones({foot}, 0.8f);
+    CHECK(d.KeyTimes(foot).size() == 1);
+    d.BoardFootTurnBy(0, 10.f, 0.6f);
+    d.SetHold(true, 0.6f);   // held again: the values seen there, constant
+    CHECK(d.clip().feetA[0].empty() && d.clip().boardFeet.turn[0] == 10.f);
+}
+
+TEST(feet_keys_play_in_game_over_time) {
+    Clip c;
+    std::string err;
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1,"loop":false},"tracks":{},"boardFeet":{"left":{"keys":[{"t":0,"knee":0,"interp":"linear"},{"t":1,"knee":30,"slide":[2,-4],"interp":"linear"}]}}})", "k", c, err));
+    CHECK(HasBoardFeet(c));
+    const BoardFeet f = EvalBoardFeet(c, 0.5f, false);
+    CHECK_NEAR(f.knee[0], 15.0, 1e-3);
+    CHECK_NEAR(f.slide[0][1], -2.0, 1e-3);
+    CHECK(f.knee[1] == 0.f && f.snap);
+    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"keys":[{"t":2,"knee":0}]}}})", "k", c, err));
+    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"keys":[{"t":0,"knee":200}]}}})", "k", c, err));
 }
 
 // the owner's own grind clips, each on its recording (with the deck): switching the snap off must move nothing
@@ -145,6 +191,16 @@ TEST(snap_off_on_the_real_grind_clips) {
         EditorDoc d;
         if (!read(dir + fd.cFileName, text) || !d.LoadSkeleton(skel, err) || !d.OpenClip(text, fd.cFileName, err)) continue;
         if (!d.clip().boardFeet.snap || !d.clip().boardFeet.Any()) continue;
+        {   // an older file is written back as it was
+            std::string plain = text;
+            plain.erase(std::remove(plain.begin(), plain.end(), '\r'), plain.end());
+            Clip c;
+            // (the board feet part: key rotations may change in their last digit when read and written again)
+            CHECK(ParseClip(text, fd.cFileName, c, err));
+            const std::string js = ClipToJson(c);
+            const size_t a = plain.find("boardFeet"), b = js.find("boardFeet");
+            CHECK(a != std::string::npos && b != std::string::npos && plain.substr(a) == js.substr(b));
+        }
         const FigureVariant v = VariantOfClip(d.clip());
         std::string fig;
         if (!read(dir + "_figures/" + FigureKey(v) + ".json", fig) || !d.LoadFigure(fig, v, err) || !d.OpenClip(text, fd.cFileName, err)) continue;
@@ -163,4 +219,37 @@ TEST(snap_off_on_the_real_grind_clips) {
     } while (FindNextFileA(h, &fd));
     FindClose(h);
     std::printf("snap off: %d checks on real grind clips\n", seen);
+}
+
+// a keyed foot rising from zero must not jump onto the deck once the value leaves zero
+TEST(feet_keys_from_zero_do_not_jump) {
+    std::string err;
+    EditorDoc probe;
+    CHECK(Open(probe));
+    std::vector<FTr> cs;
+    probe.ComponentPose(0.f, cs, false);
+    FigureRec r; r.figure = "Grind-BS_Smith_RGS_regular"; r.bones = 70;
+    BoardPose deck;   // flat, 1 cm lower than where the left toe bone is: the snap has something to do
+    deck.q = QFromRotatorDeg(90, 0, 0);
+    const FTr& toe = cs[RIdx("AMXX_L_Toe0")];
+    const FTr& other = cs[RIdx("AMXX_R_Toe0")];
+    deck.p[0] = 0.5f * (toe.px + other.px); deck.p[1] = 0.5f * (toe.py + other.py); deck.p[2] = toe.pz - 5.f;
+    for (int i = 0; i < 31; i++) {
+        r.times.push_back(i / 30.f);
+        r.ratios.push_back(i / 30.f);
+        r.board.push_back(deck);
+        for (int b = 0; b < 70; b++) r.frames.push_back(b == RIdx("AMXX_L_Calf") || b == RIdx("AMXX_R_Calf") ? QFromRotatorDeg(0, 40, 0) : QIdent);
+    }
+    FigureVariant v; v.state = ST_Grind; v.trick = "BS_Smith";
+    EditorDoc d;
+    CHECK(d.LoadSkeleton(Skel(), err) && d.LoadFigure(FigureToJson(r), v, err));
+    d.NewClip(v);
+    d.SetHold(false, 0.f);
+    d.BoardFootTurnBy(0, 10.f, 0.5f);
+    std::vector<FTr> a, b;
+    d.ComponentPose(0.f, a, false);
+    d.ComponentPose(0.02f, b, false);
+    CHECK(d.FeetAt(0.f).Side(0) && !d.FeetAt(0.f).Side(1));
+    CHECK(LegGap(a, b) < 0.1f);
+    CHECK(!d.clip().boardFeet.placed[0]);
 }

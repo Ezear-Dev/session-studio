@@ -251,7 +251,7 @@ void Player::EvalLayer(Layer& L, const GameState& gs) {
     }
     L.hasPel = !c->pelvis.empty();   // P6 lot 2
     if (L.hasPel) EvalClipPelvis(*c, t, loop, L.pel);
-    L.feet = c->boardFeet;   // v0.32
+    L.feet = EvalBoardFeet(*c, t, loop);   // v0.32 (keyed over time: 2026-12-05)
 }
 
 int Player::Apply(FTr* cs, int n, const ClipSet* set, const GameState& gs, float dt) {
@@ -477,6 +477,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             if (lw > snapW) { snapW = lw; feet.snap = f.snap; }   // the strongest layer says whether the feet snap
             feetW += lw;
             for (int s = 0; s < 2; s++) {
+                feet.placed[s] = feet.placed[s] || f.placed[s];
                 feet.knee[s] += f.knee[s] * lw;
                 feet.turn[s] += f.turn[s] * lw;
                 feet.lift[s] += f.lift[s] * lw;

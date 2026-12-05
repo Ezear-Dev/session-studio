@@ -689,7 +689,7 @@ void App::ViewPanel() {
                     if (MatrixRotation(m, qd)) {
                         const Quat step = QNorm(QMul(UndispQ(qd), QInv(ringQ)));
                         const float v = step.x * tax[0] + step.y * tax[1] + step.z * tax[2];
-                        doc_.BoardFootTurnBy(side, 2.f * std::atan2(v, step.w) * 57.29578f);
+                        doc_.BoardFootTurnBy(side, 2.f * std::atan2(v, step.w) * 57.29578f, t_);
                     }
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2])
                     ok = doc_.BoardFootLiftTo(side, target, t_);   // the vertical arrow: heel up, or toes up going down

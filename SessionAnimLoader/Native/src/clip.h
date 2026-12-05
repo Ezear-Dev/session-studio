@@ -68,8 +68,15 @@ struct Clip {
     // v0.32 (root field "boardFeet", optional, written only when used): knees and feet changed from where the game puts
     // the feet on the board (pelvis.h). For the body the clip was written for (a mirrored clip: MirrorBoardFeet).
     BoardFeet boardFeet;
+    // 2026-12-05 (boardFeet.left / right "keys", clips not held): a side's settings over time; with keys, they replace
+    // the constant values of that side. [0] = left, [1] = right. feetA: knee, slide Y, slide Z; feetB: turn, lift, -
+    // (two lists with the same times, so that they are read and edited like the pelvis keys)
+    std::vector<PosKey> feetA[2], feetB[2];
 };
-inline bool HasBoardFeet(const Clip& c) { return c.boardFeet.Any(); }
+inline bool HasFeetKeys(const Clip& c) { return !c.feetA[0].empty() || !c.feetA[1].empty(); }
+inline bool HasBoardFeet(const Clip& c) { return c.boardFeet.Any() || HasFeetKeys(c); }
+// the knee and foot settings at t (snap as the clip's); nothing allocated
+BoardFeet EvalBoardFeet(const Clip& c, float t, bool loop);
 
 // P6: are the clip keys written for a "goofy" body (goofy feet, or regular feet in switch only)?
 // The player mirrors when this differs from the skater's body (and mirrorForGoofy is true).

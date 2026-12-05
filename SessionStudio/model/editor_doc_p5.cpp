@@ -23,9 +23,45 @@ namespace {
 float Tenth(float v) { return std::round(v * 10.f) / 10.f; }
 }
 
+// a held clip keeps one value for all the time; else the side's settings are keyed at t
+void EditorDoc::StoreFeet(int side, float t, const BoardFeet& f) {
+    BoardFeet& c = clip_.boardFeet;
+    if (IsHold()) {
+        c.knee[side] = f.knee[side]; c.turn[side] = f.turn[side]; c.lift[side] = f.lift[side];
+        c.slide[side][0] = f.slide[side][0]; c.slide[side][1] = f.slide[side][1];
+        return;
+    }
+    if (!std::isfinite(t)) t = 0.f;
+    t = KeyTime(std::clamp(t, 0.f, clip_.duration));
+    auto put = [&](float at, const BoardFeet& v) {
+        auto one = [&](std::vector<PosKey>& keys, float x, float y, float z) {
+            for (auto& k : keys) if (std::fabs(k.t - at) < kKeyEps) { k.v[0] = x; k.v[1] = y; k.v[2] = z; return; }
+            keys.push_back(PosKey{at, {x, y, z}, true});
+            std::sort(keys.begin(), keys.end(), [](const PosKey& a, const PosKey& b) { return a.t < b.t; });
+        };
+        one(clip_.feetA[side], v.knee[side], v.slide[side][0], v.slide[side][1]);
+        one(clip_.feetB[side], v.turn[side], v.lift[side], 0.f);
+    };
+    // the first key in the middle: the start keeps what it had (as for the bones)
+    if (clip_.feetA[side].empty() && autoStartKey && t > kKeyEps) put(0.f, c);
+    put(t, f);
+    c.knee[side] = c.turn[side] = c.lift[side] = c.slide[side][0] = c.slide[side][1] = 0.f;   // the keys replace them
+}
+
+void EditorDoc::ResetFeet() {
+    Checkpoint("feet on the board");
+    const bool snap = clip_.boardFeet.snap;
+    clip_.boardFeet = BoardFeet{};
+    clip_.boardFeet.snap = snap;
+    for (int s = 0; s < 2; s++) { clip_.feetA[s].clear(); clip_.feetB[s].clear(); }
+    clip_.tracks.erase(std::remove_if(clip_.tracks.begin(), clip_.tracks.end(), [](const Track& tr) { return IsLegBone(tr.bone); }), clip_.tracks.end());
+    for (auto it = pending_.begin(); it != pending_.end();) it = IsLegBone(skel_.names[it->first]) ? pending_.erase(it) : std::next(it);
+}
+
 bool EditorDoc::BoardKneeToward(int side, const float target[3], float t) {
     if (!BoardFeetOn() || side < 0 || side > 1) return false;
-    BoardFeet base = clip_.boardFeet;
+    BoardFeet w = FeetAt(t);
+    BoardFeet base = w;
     base.knee[side] = 0.f;
     std::vector<FTr> cs;
     feetOverride_ = &base;
@@ -33,13 +69,15 @@ bool EditorDoc::BoardKneeToward(int side, const float target[3], float t) {
     feetOverride_ = nullptr;
     const float k = KneeOutToward(cs.data(), rig_, side, target);
     if (!std::isfinite(k)) return false;
-    clip_.boardFeet.knee[side] = std::round(k);
+    w.knee[side] = std::round(k);
+    StoreFeet(side, t, w);
     return true;
 }
 
 bool EditorDoc::BoardFootTo(int side, const float target[3], float t) {
     if (!BoardFeetOn() || side < 0 || side > 1) return false;
-    BoardFeet base = clip_.boardFeet;
+    BoardFeet w = FeetAt(t);
+    BoardFeet base = w;
     base.slide[side][0] = base.slide[side][1] = 0.f;
     base.turn[side] = 0.f;
     std::vector<FTr> cs;
@@ -56,10 +94,13 @@ bool EditorDoc::BoardFootTo(int side, const float target[3], float t) {
     if (dk) {
         const int fb = rig_.foot[side];
         auto miss = [&](const float s2[2], float e[3]) {
-            clip_.boardFeet.slide[side][0] = s2[0];
-            clip_.boardFeet.slide[side][1] = s2[1];
+            BoardFeet trial = w;
+            trial.slide[side][0] = s2[0];
+            trial.slide[side][1] = s2[1];
             std::vector<FTr> now;
+            feetOverride_ = &trial;
             ComponentPose(t, now, false);
+            feetOverride_ = nullptr;
             if ((int)now.size() <= fb) { e[0] = e[1] = e[2] = 0.f; return 0.f; }
             for (int k = 0; k < 3; k++) e[k] = target[k] - (&now[fb].px)[k];
             float up[3] = {0.f, 0.f, 1.f};   // in the deck's plane: the height is the snap's, not the slide's
@@ -81,14 +122,16 @@ bool EditorDoc::BoardFootTo(int side, const float target[3], float t) {
             for (int k = 0; k < 3; k++) e[k] = e2[k];
         }
     }
-    clip_.boardFeet.slide[side][0] = Tenth(sl[0]);
-    clip_.boardFeet.slide[side][1] = Tenth(sl[1]);
+    w.slide[side][0] = Tenth(sl[0]);
+    w.slide[side][1] = Tenth(sl[1]);
+    StoreFeet(side, t, w);
     return true;
 }
 
 bool EditorDoc::BoardFootTurnTo(int side, Quat footComp, float t) {
     if (!BoardFeetOn() || side < 0 || side > 1) return false;
-    BoardFeet base = clip_.boardFeet;   // 2026-12-05: the rings turn the foot flat (its X) and lift heel / toes (its Z)
+    BoardFeet w = FeetAt(t);
+    BoardFeet base = w;   // 2026-12-05: the rings turn the foot flat (its X) and lift heel / toes (its Z)
     base.turn[side] = 0.f;
     base.lift[side] = 0.f;
     std::vector<FTr> cs;
@@ -98,8 +141,9 @@ bool EditorDoc::BoardFootTurnTo(int side, Quat footComp, float t) {
     BoardPose deck;
     float turn, lift;
     FootTurnLiftOf(cs.data(), rig_, side, footComp, (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr, turn, lift);
-    clip_.boardFeet.turn[side] = std::round(turn);
-    clip_.boardFeet.lift[side] = std::round(lift);
+    w.turn[side] = std::round(turn);
+    w.lift[side] = std::round(lift);
+    StoreFeet(side, t, w);
     return true;
 }
 
@@ -112,15 +156,17 @@ bool EditorDoc::BoardFootTurnAxis(int side, float t, float axis[3]) const {
     return true;
 }
 
-void EditorDoc::BoardFootTurnBy(int side, float deg) {
+void EditorDoc::BoardFootTurnBy(int side, float deg, float t) {
     if (!BoardFeetOn() || side < 0 || side > 1 || !std::isfinite(deg)) return;
-    float& v = clip_.boardFeet.turn[side];
-    v = std::clamp(v + deg, -kFootTurnMax, kFootTurnMax);
+    BoardFeet w = FeetAt(t);
+    w.turn[side] = std::clamp(w.turn[side] + deg, -kFootTurnMax, kFootTurnMax);
+    StoreFeet(side, t, w);
 }
 
 bool EditorDoc::BoardFootLiftTo(int side, const float target[3], float t) {
     if (!BoardFeetOn() || side < 0 || side > 1) return false;
-    BoardFeet base = clip_.boardFeet;   // the pose without this lift: the height is measured from its ankle
+    BoardFeet w = FeetAt(t);
+    BoardFeet base = w;   // the pose without this lift: the height is measured from its ankle
     base.lift[side] = 0.f;
     std::vector<FTr> cs;
     feetOverride_ = &base;
@@ -150,7 +196,8 @@ bool EditorDoc::BoardFootLiftTo(int side, const float target[3], float t) {
             lift = 0.5f * (lo + hi);
         }
     }
-    clip_.boardFeet.lift[side] = std::round(lift);
+    w.lift[side] = std::round(lift);
+    StoreFeet(side, t, w);
     return true;
 }
 
@@ -320,7 +367,7 @@ std::vector<EditorDoc::KeyRow> EditorDoc::KeyRows(bool allEditable) const {
     for (int b = 0; b < n; b++) {
         const std::string& name = skel_.names[b];
         const bool tracked = TrackOf(b) != nullptr;
-        if (!tracked && !(allEditable && IsEditable(b))) continue;
+        if (!tracked && !(allEditable && IsEditable(b)) && !HasFeetRow(b)) continue;
         const int side = Side(name);
         if (side >= 0 && IsHandGroup(name)) {
             if (groupRow[side] < 0) {
@@ -362,41 +409,37 @@ bool EditorDoc::MoveKeysBones(const std::vector<int>& bones, float from, float t
     if (!std::isfinite(to) || to < 0.f || to > clip_.duration) return false;
     if (std::fabs(from - to) < kKeyEps) return true;
     if (LockedAt(from) || LockedAt(to)) return false;   // 2026-11-26: a locked key does not move, nothing moves onto it
-    const bool pel = PelvisBone() >= 0 && std::find(bones.begin(), bones.end(), PelvisBone()) != bones.end();
-    if (pel) {   // P6 lot 2
-        bool hasFrom = false, hasTo = false;
-        for (auto& k : clip_.pelvis) { if (std::fabs(k.t - from) < kKeyEps) hasFrom = true; if (std::fabs(k.t - to) < kKeyEps) hasTo = true; }
-        if (hasFrom && hasTo) return false;
-        if (bones.size() == 1) {
-            if (!hasFrom) return false;
-            for (auto& k : clip_.pelvis) if (std::fabs(k.t - from) < kKeyEps) k.t = to;
-            std::sort(clip_.pelvis.begin(), clip_.pelvis.end(), [](const PosKey& a, const PosKey& b) { return a.t < b.t; });
-            return true;
-        }
-    }
+    std::vector<std::vector<PosKey>*> lists;
     std::vector<int> tracks;
-    for (int b : bones) { if (!IsEditable(b)) continue; const int ti = TrackIndex(b); if (ti >= 0) tracks.push_back(ti); }   // never the locked tracks
-    if (tracks.empty()) return false;
-    for (int ti : tracks) {
+    for (int b : bones) {
+        for (std::vector<PosKey>* list : PosLists(b))
+            if (b >= 0 && std::find(lists.begin(), lists.end(), list) == lists.end()) lists.push_back(list);
+        if (!KeyEditable(b)) continue;   // never the locked tracks
+        const int ti = TrackIndex(b);
+        if (ti >= 0) tracks.push_back(ti);
+    }
+    bool found = false;
+    auto check = [&](const auto& keys) {   // false: a key is at both times
         bool hasFrom = false, hasTo = false;
-        for (auto& k : clip_.tracks[ti].keys) { if (std::fabs(k.t - from) < kKeyEps) hasFrom = true; if (std::fabs(k.t - to) < kKeyEps) hasTo = true; }
-        if (hasFrom && hasTo) return false;
-    }
-    for (int ti : tracks) {
-        auto& keys = clip_.tracks[ti].keys;
+        for (auto& k : keys) { if (std::fabs(k.t - from) < kKeyEps) hasFrom = true; if (std::fabs(k.t - to) < kKeyEps) hasTo = true; }
+        found = found || hasFrom;
+        return !(hasFrom && hasTo);
+    };
+    for (int ti : tracks) if (!check(clip_.tracks[ti].keys)) return false;
+    for (auto* list : lists) if (!check(*list)) return false;
+    if (!found) return false;
+    auto move = [&](auto& keys) {
         for (auto& k : keys) if (std::fabs(k.t - from) < kKeyEps) k.t = to;
-        std::sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) { return a.t < b.t; });
-    }
-    if (pel) {
-        for (auto& k : clip_.pelvis) if (std::fabs(k.t - from) < kKeyEps) k.t = to;
-        std::sort(clip_.pelvis.begin(), clip_.pelvis.end(), [](const PosKey& a, const PosKey& b) { return a.t < b.t; });
-    }
+        std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) { return a.t < b.t; });
+    };
+    for (int ti : tracks) move(clip_.tracks[ti].keys);
+    for (auto* list : lists) move(*list);
     return true;
 }
 
 void EditorDoc::DeleteKeysBones(const std::vector<int>& bones, float t) {
     LockGuard lockGuard{*this};   // 2026-11-26: locked start and end, after the change
-    for (int b : bones) if (IsEditable(b) || (b >= 0 && b == PelvisBone())) DeleteKeysAt(t, b);   // never the locked tracks
+    for (int b : bones) if (KeyEditable(b) || (b >= 0 && b == PelvisBone()) || HasFeetRow(b)) DeleteKeysAt(t, b);   // never the locked tracks
 }
 
 
@@ -430,6 +473,28 @@ void EditorDoc::RetargetVariant(const FigureVariant& v) {
         ComponentPose(0.f, cs, true);
         float hip[3];
         if (HipAxis(cs.data(), rig_, hip)) for (auto& k : c.pelvis) MirrorOffset(hip, k.v);
+        // 2026-12-05: the board feet (constants and keys) change side too
+        if (rig_.Ok()) {
+            BoardFeet m = MirrorBoardFeet(cs.data(), rig_, clip_.boardFeet);
+            m.snap = clip_.boardFeet.snap;
+            c.boardFeet = m;
+            for (int s = 0; s < 2; s++) {
+                const int o = 1 - s;
+                c.feetA[o] = clip_.feetA[s];
+                c.feetB[o] = clip_.feetB[s];
+                for (size_t i = 0; i < c.feetA[o].size(); i++) {
+                    BoardFeet one;
+                    one.knee[s] = clip_.feetA[s][i].v[0];
+                    one.slide[s][0] = clip_.feetA[s][i].v[1];
+                    one.slide[s][1] = clip_.feetA[s][i].v[2];
+                    one.turn[s] = clip_.feetB[s][i].v[0];
+                    one.lift[s] = clip_.feetB[s][i].v[1];
+                    const BoardFeet r = MirrorBoardFeet(cs.data(), rig_, one);
+                    c.feetA[o][i].v[0] = r.knee[o]; c.feetA[o][i].v[1] = r.slide[o][0]; c.feetA[o][i].v[2] = r.slide[o][1];
+                    c.feetB[o][i].v[0] = r.turn[o]; c.feetB[o][i].v[1] = r.lift[o];
+                }
+            }
+        }
     }
     if (!StateLoops(v.state)) { c.loop = false; c.hold = false; c.drive = Drive::Time; }
     clip_ = std::move(c);
@@ -469,6 +534,8 @@ bool EditorDoc::SetFeetSnap(bool on, float t) {
     if (!(clip_.states & ST_Grind) || on == clip_.boardFeet.snap || BoneCount() == 0) return true;
     bool exact = true;
     Checkpoint("feet snap the board");
+    // on: nothing else changes, the pose stays (the leg keys keep playing; the board settings are empty)
+    if (on) { clip_.boardFeet.snap = true; return true; }
     if (!std::isfinite(t)) t = 0.f;
     t = std::clamp(t, 0.f, clip_.duration);
     auto isLeg = [&](const std::string& n) { return IsLegBone(n); };
@@ -476,7 +543,8 @@ bool EditorDoc::SetFeetSnap(bool on, float t) {
     // what is seen with the board settings, at the instants the clip is keyed (0 and the one shown included)
     struct Baked { int bone; float t; Quat key; };
     std::vector<Baked> keys;
-    if (!on && rig_.Ok() && clip_.boardFeet.Any()) {
+    const bool had[2] = {clip_.boardFeet.Side(0) || !clip_.feetA[0].empty(), clip_.boardFeet.Side(1) || !clip_.feetA[1].empty()};
+    if (rig_.Ok() && HasBoardFeet(clip_)) {
         std::vector<float> times{0.f};
         if (!IsHold()) {
             for (float k : KeyTimes(-1)) times.push_back(k);
@@ -496,7 +564,7 @@ bool EditorDoc::SetFeetSnap(bool on, float t) {
             PelvisOffset(at, off);
             const bool moved = off[0] != 0.f || off[1] != 0.f || off[2] != 0.f;
             for (int s = 0; s < 2; s++) {
-                if (!clip_.boardFeet.Side(s)) continue;
+                if (!had[s]) continue;
                 const int th = rig_.thigh[s], ca = rig_.calf[s], ft = rig_.foot[s], toe = rig_.toe[s];
                 Quat qt = TrQ(seen[th]), qc = TrQ(seen[ca]);
                 const Quat qf = TrQ(seen[ft]);
@@ -547,10 +615,14 @@ bool EditorDoc::SetFeetSnap(bool on, float t) {
             }
         }
     }
-    // the clip's former leg keys go either way
-    clip_.tracks.erase(std::remove_if(clip_.tracks.begin(), clip_.tracks.end(), [&](const Track& tr) { return isLeg(tr.bone); }), clip_.tracks.end());
+    // a baked side: its former leg keys are replaced by what was seen; the other side keeps its own
+    clip_.tracks.erase(std::remove_if(clip_.tracks.begin(), clip_.tracks.end(), [&](const Track& tr) {
+        const int side = LegSide(tr.index);
+        return isLeg(tr.bone) && side >= 0 && had[side];
+    }), clip_.tracks.end());
     clip_.boardFeet = BoardFeet{};
-    clip_.boardFeet.snap = on;
+    clip_.boardFeet.snap = false;
+    for (int s = 0; s < 2; s++) { clip_.feetA[s].clear(); clip_.feetB[s].clear(); }
     for (const Baked& k : keys) {
         int i = TrackIndex(k.bone);
         if (i < 0) {

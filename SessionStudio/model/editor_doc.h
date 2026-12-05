@@ -193,13 +193,22 @@ public:
     // the pelvis moved, leg keys reach from the hip before the move)
     bool SetFeetSnap(bool on, float t);
     int LegSide(int bone) const;
+    // the settings at t (keys when the clip has them, see Clip::feetA). Held clips keep one value; else the handles key it
+    BoardFeet FeetAt(float t) const { return EvalBoardFeet(clip_, KeyTime(t), LoopsInTime()); }
+    // keys of this bone may be moved and deleted (a grind's leg keys with the snap on too)
+    bool KeyEditable(int b) const { return b >= 0 && b < BoneCount() && (IsEditable(b) || EditableName(skel_.names[b])); }
+    // the foot bone carries the timeline row of its side's board feet keys
+    bool HasFeetRow(int b) const { for (int s = 0; s < 2; s++) if (rig_.Ok() && b == rig_.foot[s] && !clip_.feetA[s].empty()) return true; return false; }
+    // its keys belong to it on the timeline (a grind's leg: also its side's board feet keys)
+    bool KeySelectable(int b) const { return IsEditable(b) || KeyEditable(b) || HasFeetRow(b) || (BoardFeetOn() && LegSide(b) >= 0); }
+    void ResetFeet();   // the game's feet: board settings, their keys and the leg keys removed (one undo step)
     bool BoardKneeToward(int side, const float target[3], float t);
     bool BoardFootTo(int side, const float target[3], float t);
     bool BoardFootTurnTo(int side, Quat footComp, float t);
     // 2026-12-05 (owner: the rings spun out of control): the ring is built on the turn axis and adds its own step each
     // frame; the heel / toes follow the height of the Pull handle's vertical arrow
     bool BoardFootTurnAxis(int side, float t, float axis[3]) const;   // on the pose shown
-    void BoardFootTurnBy(int side, float deg);
+    void BoardFootTurnBy(int side, float deg, float t = 0.f);
     bool BoardFootLiftTo(int side, const float target[3], float t);
 
     // per-bone timeline: one row per animated bone, hands + fingers grouped
@@ -370,7 +379,12 @@ private:
     Quat KeyForOrigin(const Quat& origin, int track, Quat pose) const;
     void SetClipForFigure();   // rules shared by LoadFigure and ClearFigure
     void ApplyFigureDefaults(Clip& c, const FigureVariant& v) const;   // trigger, mode, loop, duration, fades of the move
-    bool EditableName(const std::string& n) const { return IsEditableBone(n) || (IsLegBone(n) && LegsEditable()); }
+    // (a grind's leg keys are the user's whether the snap is on or off: shown, moved and deleted either way)
+    bool EditableName(const std::string& n) const { return IsEditableBone(n) || (IsLegBone(n) && (LegsEditable() || (clip_.states & ST_Grind) != 0)); }
+    // the position-like key lists that belong to bone (-1 = all): pelvis offset, board feet of its leg
+    std::vector<std::vector<PosKey>*> PosLists(int bone);
+    std::vector<const std::vector<PosKey>*> PosLists(int bone) const;
+    void StoreFeet(int side, float t, const BoardFeet& f);
 
     SkeletonFile skel_;
     MirrorMap map_;

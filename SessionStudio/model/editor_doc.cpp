@@ -138,7 +138,7 @@ void EditorDoc::ClearFigure(const FigureVariant& v) {
 }
 
 void EditorDoc::SetClipForFigure() {
-    if (clip_.tracks.empty() && clip_.pelvis.empty()) ApplyFigureDefaults(clip_, variant_);   // empty clip: move settings (name and file kept); a pelvis-only clip has keys
+    if (clip_.tracks.empty() && clip_.pelvis.empty() && !HasBoardFeet(clip_)) ApplyFigureDefaults(clip_, variant_);   // empty clip: move settings (name and file kept); a pelvis-only clip has keys
     else if (VariantOfClip(clip_).state != variant_.state || Lower(VariantOfClip(clip_).trick) != Lower(variant_.trick)) {
         // another figure: the trigger follows it (stance and feet kept as they are)
         clip_.states = variant_.state;
@@ -255,10 +255,25 @@ const Track* EditorDoc::TrackOf(int bone) const {
     return i < 0 ? nullptr : &clip_.tracks[i];
 }
 
+std::vector<std::vector<PosKey>*> EditorDoc::PosLists(int bone) {
+    std::vector<std::vector<PosKey>*> out;
+    if ((bone < 0 || bone == PelvisBone()) && !clip_.pelvis.empty()) out.push_back(&clip_.pelvis);
+    const int side = bone < 0 ? -1 : LegSide(bone);
+    for (int s = 0; s < 2; s++)
+        if ((bone < 0 || side == s) && !clip_.feetA[s].empty()) { out.push_back(&clip_.feetA[s]); out.push_back(&clip_.feetB[s]); }
+    return out;
+}
+
+std::vector<const std::vector<PosKey>*> EditorDoc::PosLists(int bone) const {
+    std::vector<const std::vector<PosKey>*> out;
+    for (std::vector<PosKey>* list : const_cast<EditorDoc*>(this)->PosLists(bone)) out.push_back(list);
+    return out;
+}
+
 std::vector<float> EditorDoc::KeyTimes(int bone) const {
     std::vector<float> v;
     const int only = bone >= 0 ? TrackIndex(bone) : -1;   // computed once
-    if (bone >= 0 && only < 0 && bone != PelvisBone()) return v;
+    if (bone >= 0 && only < 0 && PosLists(bone).empty()) return v;
     for (size_t i = 0; i < clip_.tracks.size(); i++) {
         if (bone >= 0 && (int)i != only) continue;
 
@@ -268,8 +283,8 @@ std::vector<float> EditorDoc::KeyTimes(int bone) const {
             if (!dup) v.push_back(k.t);
         }
     }
-    if (bone < 0 || bone == PelvisBone())   // P6 lot 2: the pelvis keys
-        for (auto& k : clip_.pelvis) {
+    for (const std::vector<PosKey>* list : PosLists(bone))   // pelvis offset, board feet
+        for (auto& k : *list) {
             bool dup = false;
             for (float x : v) if (std::fabs(x - k.t) < kKeyEps) dup = true;
             if (!dup) v.push_back(k.t);
@@ -407,7 +422,7 @@ void EditorDoc::ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool r
         PelvisOffset(t, off);
         ApplyPelvisOffset(out.data(), n, rig_, off);
         BoardPose deck;   // v0.32 (same code as the player): the recorded deck, as the game's in game
-        const BoardFeet& f = feetOverride_ ? *feetOverride_ : clip_.boardFeet;
+        const BoardFeet f = feetOverride_ ? *feetOverride_ : FeetAt(t);
         const bool hasDeck = f.snap && BoardAt(t, deck);   // "Feet snap the board" off: no deck
         ApplyBoardFeet(out.data(), n, rig_, f, hasDeck ? &deck : nullptr);   // 2026-12-05: the same rule as the game
     }
@@ -527,8 +542,8 @@ void EditorDoc::DeleteKeysAt(float t, int bone) {
         keys.erase(std::remove_if(keys.begin(), keys.end(), [&](const Key& k) { return std::fabs(k.t - t) < kKeyEps; }), keys.end());
     }
     clip_.tracks.erase(std::remove_if(clip_.tracks.begin(), clip_.tracks.end(), [](const Track& tr) { return tr.keys.empty(); }), clip_.tracks.end());
-    if (bone < 0 || bone == PelvisBone())
-        clip_.pelvis.erase(std::remove_if(clip_.pelvis.begin(), clip_.pelvis.end(), [&](const PosKey& k) { return std::fabs(k.t - t) < kKeyEps; }), clip_.pelvis.end());
+    for (std::vector<PosKey>* list : PosLists(bone))
+        list->erase(std::remove_if(list->begin(), list->end(), [&](const PosKey& k) { return std::fabs(k.t - t) < kKeyEps; }), list->end());
 }
 
 bool EditorDoc::MoveKeys(float from, float to) {
@@ -541,17 +556,19 @@ bool EditorDoc::MoveKeys(float from, float to) {
         for (auto& k : tr.keys) { if (std::fabs(k.t - from) < kKeyEps) hasFrom = true; if (std::fabs(k.t - to) < kKeyEps) hasTo = true; }
         if (hasFrom && hasTo) return false;
     }
-    {
+    for (const std::vector<PosKey>* list : PosLists(-1)) {
         bool hasFrom = false, hasTo = false;
-        for (auto& k : clip_.pelvis) { if (std::fabs(k.t - from) < kKeyEps) hasFrom = true; if (std::fabs(k.t - to) < kKeyEps) hasTo = true; }
+        for (auto& k : *list) { if (std::fabs(k.t - from) < kKeyEps) hasFrom = true; if (std::fabs(k.t - to) < kKeyEps) hasTo = true; }
         if (hasFrom && hasTo) return false;
     }
     for (auto& tr : clip_.tracks) {
         for (auto& k : tr.keys) if (std::fabs(k.t - from) < kKeyEps) k.t = to;
         std::sort(tr.keys.begin(), tr.keys.end(), [](const Key& a, const Key& b) { return a.t < b.t; });
     }
-    for (auto& k : clip_.pelvis) if (std::fabs(k.t - from) < kKeyEps) k.t = to;
-    std::sort(clip_.pelvis.begin(), clip_.pelvis.end(), [](const PosKey& a, const PosKey& b) { return a.t < b.t; });
+    for (std::vector<PosKey>* list : PosLists(-1)) {
+        for (auto& k : *list) if (std::fabs(k.t - from) < kKeyEps) k.t = to;
+        std::sort(list->begin(), list->end(), [](const PosKey& a, const PosKey& b) { return a.t < b.t; });
+    }
     return true;
 }
 
@@ -674,14 +691,16 @@ void EditorDoc::MergeLoopEnd() {
         }
         tr.keys = std::move(keep);
     }
-    bool has0 = false;
-    for (auto& k : clip_.pelvis) if (k.t < kKeyEps) has0 = true;
-    std::vector<PosKey> keep;
-    for (auto& k : clip_.pelvis) {
-        if (k.t >= d - kKeyEps) { if (!has0) { PosKey z = k; z.t = 0.f; keep.insert(keep.begin(), z); has0 = true; } }
-        else keep.push_back(k);
+    for (std::vector<PosKey>* list : PosLists(-1)) {
+        bool has0 = false;
+        for (auto& k : *list) if (k.t < kKeyEps) has0 = true;
+        std::vector<PosKey> keep;
+        for (auto& k : *list) {
+            if (k.t >= d - kKeyEps) { if (!has0) { PosKey z = k; z.t = 0.f; keep.insert(keep.begin(), z); has0 = true; } }
+            else keep.push_back(k);
+        }
+        *list = std::move(keep);
     }
-    clip_.pelvis = std::move(keep);
 }
 
 void EditorDoc::SetHold(bool on, float t) {
@@ -705,6 +724,11 @@ void EditorDoc::SetHold(bool on, float t) {
             std::vector<PosKey> keep{p};
             if (HasDismount()) for (auto& k : clip_.pelvis) if (k.t >= LoopLength(clip_) - kKeyEps) keep.push_back(k);
             clip_.pelvis = std::move(keep);
+        }
+        if (HasFeetKeys(clip_)) {   // the values seen there become the constant ones
+            clip_.boardFeet = EvalBoardFeet(clip_, kt, lp);
+            clip_.boardFeet.placed[0] = clip_.boardFeet.placed[1] = false;
+            for (int s = 0; s < 2; s++) { clip_.feetA[s].clear(); clip_.feetB[s].clear(); }
         }
     }
     clip_.hold = on;

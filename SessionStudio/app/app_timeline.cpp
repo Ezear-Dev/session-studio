@@ -181,7 +181,7 @@ void App::TimelineTransport() {
         if (ui::Button("- keys")) DeleteSelectedKeys();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Delete the selected keys (Del).");
     } else {
-        if (ui::Button("- key")) { doc_.Checkpoint("delete key"); doc_.DeleteKeysAt(doc_.KeyTime(t_), (doc_.IsEditable(sel_) || pelSel) ? sel_ : -1); }
+        if (ui::Button("- key")) { doc_.Checkpoint("delete key"); doc_.DeleteKeysAt(doc_.KeyTime(t_), (doc_.KeySelectable(sel_) || pelSel) ? sel_ : -1); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Delete the key at the playhead (of the part picked, or of every part).");
     }
     {   // interpolation: of the selected keys, else of the key of the selected bone under the playhead
@@ -190,7 +190,7 @@ void App::TimelineTransport() {
             const KeySel& k0 = keySel_.front();
             cur = doc_.KeyInterp(k0.t, k0.bones.empty() ? -1 : k0.bones.front());
             for (auto& k : keySel_) if (doc_.KeyInterp(k.t, k.bones.empty() ? -1 : k.bones.front()) != cur) cur = -2;   // mixed
-        } else if (doc_.IsEditable(sel_) || pelSel) cur = doc_.KeyInterp(t_, sel_);
+        } else if (doc_.KeySelectable(sel_) || pelSel) cur = doc_.KeyInterp(t_, sel_);
         if (cur != -1) {
             ImGui::SameLine(0, st.ItemSpacing.x);
             int m = cur;
@@ -663,7 +663,7 @@ void App::TimelinePanel() {
         if (inRow) ImGui::PushStyleColor(ImGuiCol_Text, exact ? theme::AccentHi : theme::Text);
         const float lw = labelW - ImGui::GetCursorPosX() - fs * 0.5f;
         if (ImGui::Selectable(r.label.c_str(), inRow, 0, ImVec2(std::max(fs, lw), rowH)) && r.primary >= 0) {
-            if (doc_.IsEditable(r.primary) || r.primary == doc_.PelvisBone()) { sel_ = r.primary; prevSel_ = sel_; }
+            if (doc_.KeySelectable(r.primary) || r.primary == doc_.PelvisBone()) { sel_ = r.primary; prevSel_ = sel_; }
             else Status(r.label + " is locked (kept as it is)");
             if (r.fold && !expanded_.count(r.gid)) expanded_.insert(r.gid);
         }
@@ -764,7 +764,7 @@ void App::TimelinePanel() {
         bool lockHover = false;
         for (float lt : {0.f, dur}) if (!roOpen && doc_.LockedAt(lt) && InView(X(lt)) && std::fabs(X(lt) - io.MousePos.x) < fs * 0.5f) lockHover = true;
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-            if (r.primary >= 0 && (doc_.IsEditable(r.primary) || r.primary == doc_.PelvisBone()) && !inRow) { sel_ = r.primary; prevSel_ = sel_; }
+            if (r.primary >= 0 && (doc_.KeySelectable(r.primary) || r.primary == doc_.PelvisBone()) && !inRow) { sel_ = r.primary; prevSel_ = sel_; }
             if (io.KeyShift) {
                 if (hit >= 0.f) { ToggleKey(r.bones, hit); clickedKey = true; }
                 else { boxing_ = true; boxX0_ = io.MousePos.x; boxY0_ = io.MousePos.y; }
