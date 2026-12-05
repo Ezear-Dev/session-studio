@@ -225,7 +225,7 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
     }
     const JValue* tracks = root.get("tracks");
     if (tracks && tracks->t != JValue::Obj) return Fail(err, "tracks: object expected");
-    if ((!tracks || tracks->o.empty()) && c.pelvis.empty()) return Fail(err, "tracks: at least one track is expected");
+    if ((!tracks || tracks->o.empty()) && c.pelvis.empty() && !root.get("boardFeet")) return Fail(err, "tracks: at least one track is expected");
     if (tracks) for (auto& kv : tracks->o) {
         const std::string field = "tracks." + kv.first;
         if (kv.second.t != JValue::Arr || kv.second.a.empty()) return Fail(err, field + ": a non-empty list of keys is expected");
@@ -254,8 +254,37 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
         if (link->t != JValue::Str) return Fail(err, "link: text expected");
         c.link = link->s;
     }
+    if (const JValue* bf = root.get("boardFeet")) {   // v0.32
+        if (bf->t != JValue::Obj) return Fail(err, "boardFeet: object expected");
+        if (!OptBool(bf, "snap", true, c.boardFeet.snap, err, "boardFeet.snap")) return false;   // 2026-12-05
+        const char* side[2] = {"left", "right"};
+        for (int s = 0; s < 2; s++) {
+            bool okSide;
+            const JValue* f = OptObj(*bf, side[s], err, okSide);
+            if (!okSide) return false;
+            const std::string fld = std::string("boardFeet.") + side[s];
+            double k, tu;
+            if (!OptNum(f, "knee", 0, k, err, fld + ".knee") || !OptNum(f, "turn", 0, tu, err, fld + ".turn")) return false;
+            if (k < -kKneeOutMax || k > kKneeOutMax) return Fail(err, fld + ".knee: -60 to 60 degrees expected");
+            if (tu < -kFootTurnMax || tu > kFootTurnMax) return Fail(err, fld + ".turn: -90 to 90 degrees expected");
+            c.boardFeet.knee[s] = (float)k;
+            c.boardFeet.turn[s] = (float)tu;
+            double li;
+            if (!OptNum(f, "lift", 0, li, err, fld + ".lift")) return false;
+            if (li < -kTipLiftMax || li > kHeelLiftMax) return Fail(err, fld + ".lift: -40 (toes up) to 60 (heel up) degrees expected");
+            c.boardFeet.lift[s] = (float)li;
+            if (const JValue* sl = f ? f->get("slide") : nullptr) {
+                if (sl->t != JValue::Arr || sl->a.size() != 2) return Fail(err, fld + ".slide: [cm, cm] expected");
+                for (int i = 0; i < 2; i++) {
+                    if (sl->a[i].t != JValue::Num || !Finite(sl->a[i].n) || std::fabs(sl->a[i].n) > kFootSlideMax)
+                        return Fail(err, fld + ".slide: two numbers from -30 to 30 cm expected");
+                    c.boardFeet.slide[s][i] = (float)sl->a[i].n;
+                }
+            }
+        }
+    }
     // unknown root fields: kept as they are (the editor writes them back on save)
-    static const char* kKnown[] = {"format", "version", "name", "enabled", "mirrorForGoofy", "trigger", "play", "blend", "mode", "tracks", "weights", "pelvis", "link"};
+    static const char* kKnown[] = {"format", "version", "name", "enabled", "mirrorForGoofy", "trigger", "play", "blend", "mode", "tracks", "weights", "pelvis", "link", "boardFeet"};
     for (auto& kv : root.o) {
         bool known = false;
         for (const char* k : kKnown) if (kv.first == k) { known = true; break; }
@@ -349,6 +378,26 @@ std::string ClipToJson(const Clip& c) {
             pel.a.push_back(std::move(key));
         }
         JPut(root, "pelvis", std::move(pel));
+    }
+    if (HasBoardFeet(c)) {   // v0.32: written only when used, so older files stay byte for byte the same
+        JValue bf = JObj();
+        const char* side[2] = {"left", "right"};
+        const BoardFeet& b = c.boardFeet;
+        for (int s = 0; s < 2; s++) {
+            if (!b.Side(s)) continue;
+            JValue f = JObj();
+            if (b.knee[s] != 0.f) JPut(f, "knee", JNum(b.knee[s]));
+            if (b.slide[s][0] != 0.f || b.slide[s][1] != 0.f) {
+                JValue sl = JArr();
+                sl.a.push_back(JNum(b.slide[s][0])); sl.a.push_back(JNum(b.slide[s][1]));
+                JPut(f, "slide", std::move(sl));
+            }
+            if (b.turn[s] != 0.f) JPut(f, "turn", JNum(b.turn[s]));
+            if (b.lift[s] != 0.f) JPut(f, "lift", JNum(b.lift[s]));
+            JPut(bf, side[s], std::move(f));
+        }
+        if (!b.snap) JPut(bf, "snap", JBool(false));   // on by default: written only when off
+        JPut(root, "boardFeet", std::move(bf));
     }
     for (auto& kv : c.extra) JPut(root, kv.first, kv.second);
     return JWrite(root) + "\n";

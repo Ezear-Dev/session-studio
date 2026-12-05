@@ -6,6 +6,8 @@ cd /d "%~dp0"
 if not exist third_party\ue4ss\UE4SS.lib lib /nologo /def:third_party\ue4ss\UE4SS.def /out:third_party\ue4ss\UE4SS.lib /machine:x64 || exit /b 2
 set B=%LOCALAPPDATA%\SessionStudio\build
 cmake -S . -B "%B%" -G "Visual Studio 17 2022" -A x64 >nul || exit /b 3
+rem a change in src/ only did not relink the editor (2026-12-04 and 2026-12-05): always link it again
+if exist "%B%\editor\Release\SessionStudio.exe" del /q "%B%\editor\Release\SessionStudio.exe"
 cmake --build "%B%" --config Release -- /m /v:minimal /nologo || exit /b 4
 if not exist dist mkdir dist
 copy /y "%B%\Release\main.dll" dist\main.dll >nul || exit /b 5

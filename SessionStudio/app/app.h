@@ -135,7 +135,10 @@ private:
     void StageOverlays(const ImVec2& p0, const ImVec2& sz);
     ImVec2 OverlaySize(const char* id) const;   // size of a floating card at the last frame (0 before it is drawn)
     void InspectorSelection();            // Inspector tabs: what is selected and its tool options
-    void InspectorClip();                 //   the clip (name, mode, parts, duration, who it plays for)
+    void InspectorClip();
+    void InspectorBoardFeet();   // v0.32: grind clips, knees with the feet kept on the board
+    int KneeBone(int side) const;   // v0.32: the calf bone, the knee handle of a grind
+    void SelectKnee(int side);                 //   the clip (name, mode, parts, duration, who it plays for)
     void InspectorAdvanced();             //   Studio only: stances, feet, priority, blends, loop, drive
     void CenterOnSelection();             // F
     void CameraPreset(int k);             // 0 start view, 1 quarter turn, 2 from above

@@ -182,6 +182,19 @@ public:
     bool PendingPelvis(float out[3]) const;
     // P6 lot 2: arm IK whose spine and clavicle follow when the target is out of reach (hand handle only)
     bool IkMoveHandBody(int hand, const float target[3], bool keepHandWorld, float t);
+    // v0.32 "feet on the board" (grind clips): the handles set the clip's boardFeet, never leg keys. LegSide: 0 / 1 for
+    // a thigh, calf, foot or toe of that side, else -1. Each Board* call measures on the pose without that change and
+    // writes the clip value (the caller takes the undo checkpoint); false if nothing could be measured.
+    bool BoardFeetOn() const { return (clip_.states & ST_Grind) != 0 && rig_.Ok(); }
+    int LegSide(int bone) const;
+    bool BoardKneeToward(int side, const float target[3], float t);
+    bool BoardFootTo(int side, const float target[3], float t);
+    bool BoardFootTurnTo(int side, Quat footComp, float t);
+    // 2026-12-05 (owner: the rings spun out of control): the ring is built on the turn axis and adds its own step each
+    // frame; the heel / toes follow the height of the Pull handle's vertical arrow
+    bool BoardFootTurnAxis(int side, float t, float axis[3]) const;   // on the pose shown
+    void BoardFootTurnBy(int side, float deg);
+    bool BoardFootLiftTo(int side, const float target[3], float t);
 
     // per-bone timeline: one row per animated bone, hands + fingers grouped
     struct KeyRow { std::string label; std::vector<int> bones; int primary; };
@@ -365,6 +378,7 @@ private:
     Clip clip_;
     std::map<int, Quat> pending_;
     PelvisRig rig_;                       // P6 lot 2
+    mutable const BoardFeet* feetOverride_ = nullptr;   // v0.32: ComponentPose with these feet (a handle's base pose)
     bool pelPending_ = false;
     float pel_[3] = {0, 0, 0};
     std::vector<FTr> ikBody_;             // P6 lot 2: whole pose at the start of an arm gesture (spine follow)

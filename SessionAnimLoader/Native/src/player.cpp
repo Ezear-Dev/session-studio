@@ -76,7 +76,7 @@ void Player::SetRig(const int* parent, int n, MirrorMap map) {
     antiT_ = 0.f;
     haveRef_ = false;
     rig_ = PelvisRig{};
-    postReady_ = false;
+    postReady_ = feetReady_ = false;
     legW_ = 1.f;
     havePop_ = false;
     trickDone_ = false;
@@ -166,6 +166,7 @@ void Player::StartLayer(const Clip* c, bool mirrored, uint64_t mirrorStamp, bool
     L.nKeys = 0;
     L.hasPel = false;
     L.pel[0] = L.pel[1] = L.pel[2] = 0.f;
+    L.feet = BoardFeet{};
     L.mode = c->mode;
     L.netId = c->netId; L.netHash = c->netHash;
     L.tEval = 0.f; L.netT = L.netW = L.netSpeed = L.netWSpeed = 0.f; L.netHave = false;
@@ -208,10 +209,11 @@ void Player::EvalLayer(Layer& L, const GameState& gs) {
     }
     L.hasPel = !c->pelvis.empty();   // P6 lot 2
     if (L.hasPel) EvalClipPelvis(*c, t, loop, L.pel);
+    L.feet = c->boardFeet;   // v0.32
 }
 
 int Player::Apply(FTr* cs, int n, const ClipSet* set, const GameState& gs, float dt) {
-    postReady_ = false;   // P6: PostApply only ever replays this frame's legs
+    postReady_ = feetReady_ = false;   // P6: PostApply only ever replays this frame's legs
     if (!cs || n != n_ || n_ <= 0) return 0;
     if (!std::isfinite(dt) || dt < 0.f || dt > 0.1f) dt = 0.f;   // pause, loading, alt-tab: no jump
 
@@ -402,6 +404,9 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
     bool anyPel = false;
     float hip[3] = {0.f, 1.f, 0.f};
     const bool haveHip = rig_.Ok() && HipAxis(cs, rig_, hip);
+    BoardFeet feet;   // v0.32: boardFeet of the layers, weighted, on the skater's own legs
+    float snapW = -1.f;
+    bool anyKnee = false;
     for (int i = 0; i < nLayers_; i++) {
         Layer& L = layers_[i];
         EvalLayer(L, gs);
@@ -412,6 +417,18 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             if (L.mirrored && haveHip) MirrorOffset(hip, v);
             for (int k = 0; k < 3; k++) pelOff[k] += v[k] * lw;
             anyPel = true;
+        }
+        if (L.feet.Any() && rig_.Ok()) {   // a mirrored clip: its left leg is our right one (measured on this pose)
+            const BoardFeet f = L.mirrored ? MirrorBoardFeet(cs, rig_, L.feet) : L.feet;
+            if (lw > snapW) { snapW = lw; feet.snap = f.snap; }   // the strongest layer says whether the feet snap
+            for (int s = 0; s < 2; s++) {
+                feet.knee[s] += f.knee[s] * lw;
+                feet.turn[s] += f.turn[s] * lw;
+                feet.lift[s] += f.lift[s] * lw;
+                feet.slide[s][0] += f.slide[s][0] * lw;
+                feet.slide[s][1] += f.slide[s][1] * lw;
+            }
+            anyKnee = true;
         }
         const float legMul = !L.trick ? 1.f : (L.legFixed >= 0.f ? L.legFixed : EaseSine(L.legW));
         for (int k = 0; k < L.nKeys; k++) {
@@ -427,6 +444,11 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
                 lw2 = 1.f - (1.f - lw2) * (1.f - (w > 1.f ? 1.f : w));
             }
         }
+    }
+    if (!any && !anyPel && anyKnee) {   // v0.32: only boardFeet (the post pass applies them)
+        armPost(0);
+        if (remote || master_ > 0.f) { postFeet_ = feet; postBoardOk_ = gs.boardOk; postBoard_ = gs.board; feetReady_ = true; }
+        return 0;
     }
     if (!any && !anyPel) return armPost(0);
     armPost(0);
@@ -460,6 +482,15 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             for (int k = 0; k < 3; k++) outP_[b][k] = sc[k] != 0.f ? v[k] / sc[k] : v[k];
         }
         count += 7;
+    }
+    // v0.32: boardFeet are applied by the post pass, on the FINAL pose: in grinds ExpandedTricks moves the body against
+    // the deck and draws the feet onto their sockets after this pass (log of 2026-12-04), so feet set here came off the
+    // deck in game. Here they are only remembered.
+    if (anyKnee && (remote || master_ > 0.f)) {
+        postFeet_ = feet;
+        postBoardOk_ = gs.boardOk;
+        postBoard_ = gs.board;
+        feetReady_ = true;
     }
     return count;
 }
@@ -507,7 +538,7 @@ void Player::ExportNet(NetFrame& out, float dt) {
 
 int Player::ApplyRemote(FTr* cs, int n, const ClipSet* set, const NetFrame& f, float age, float dt, int* missing,
                         NetClockStats* clk) {
-    postReady_ = false;
+    postReady_ = feetReady_ = false;
     if (missing) *missing = 0;
     if (clk) *clk = NetClockStats{};
     if (!cs || n != n_ || n_ <= 0) return 0;
@@ -541,7 +572,7 @@ int Player::ApplyRemote(FTr* cs, int n, const ClipSet* set, const NetFrame& f, f
         L.mirrored = r.mirrored; L.dis = r.dis; L.trick = r.trick; L.hold = false;
         L.clock = 0.f; L.tPlay = 0.f; L.tc = TrickClock{}; L.grounded = false;
         L.w = L.target = 1.f; L.rate = 0.f; L.legW = 1.f;
-        L.nKeys = 0; L.hasPel = false; L.pel[0] = L.pel[1] = L.pel[2] = 0.f;
+        L.nKeys = 0; L.hasPel = false; L.pel[0] = L.pel[1] = L.pel[2] = 0.f; L.feet = BoardFeet{};
         L.mode = c->mode;
         L.netId = c->netId; L.netHash = c->netHash; L.netHave = false;
         const bool loops = LayerLoops(*c, r.trick, r.dis);
@@ -596,7 +627,7 @@ int Player::ApplyRemote(FTr* cs, int n, const ClipSet* set, const NetFrame& f, f
         L.legFixed = Clamp01(r.legW);
     }
     ToLocal(cs, parent_, n_, game_, localP_);
-    if (nLayers_ == 0) { postReady_ = false; return 0; }
+    if (nLayers_ == 0) { postReady_ = feetReady_ = false; return 0; }
     GameState gs{};
     gs.manualRatio = 0.5f;
     return BlendLayers(cs, set, gs, dt, false, true);
@@ -713,8 +744,16 @@ void ToLocalPos(Quat pq, const float pp[3], const float ps[3], const float w[3],
 } // namespace
 
 int Player::PostApply(FTr* cs, int n) {
-    if (!postReady_ || !cs || n != n_ || n_ <= 0) return 0;
-    postReady_ = false;
+    const bool legs = postReady_, feet = feetReady_;
+    postReady_ = feetReady_ = false;
+    if (!cs || n != n_ || n_ <= 0) return 0;
+    int count = legs ? PostLegs(cs) : 0;
+    // v0.32: the feet on the board, last, from where the game and the other mods have put them on the deck
+    if (feet && ApplyBoardFeet(cs, n_, rig_, postFeet_, postBoardOk_ && postFeet_.snap ? &postBoard_ : nullptr)) count += 4;
+    return count;
+}
+
+int Player::PostLegs(FTr* cs) {
     ToLocal(cs, parent_, n_, postQ_, postP_);
     std::memset(dirty_, 0, sizeof(bool) * n_);
     // 1) the leg chains our clips wrote this frame get back the pose we gave them (what the editor shows), lengths included

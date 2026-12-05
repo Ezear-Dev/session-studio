@@ -5,6 +5,7 @@
 #include <vector>
 #include "math.h"
 #include "json.h"
+#include "pelvis.h"
 #include "trick.h"
 #include "trick_sync.h"
 
@@ -64,7 +65,11 @@ struct Clip {
     std::vector<std::pair<std::string, JValue>> extra;   // unknown root fields, in file order (kept)
     std::vector<Track> tracks;
     std::vector<PosKey> pelvis;   // P6 lot 2: "pelvis" (optional); a clip needs tracks or pelvis keys
+    // v0.32 (root field "boardFeet", optional, written only when used): knees and feet changed from where the game puts
+    // the feet on the board (pelvis.h). For the body the clip was written for (a mirrored clip: MirrorBoardFeet).
+    BoardFeet boardFeet;
 };
+inline bool HasBoardFeet(const Clip& c) { return c.boardFeet.Any(); }
 
 // P6: are the clip keys written for a "goofy" body (goofy feet, or regular feet in switch only)?
 // The player mirrors when this differs from the skater's body (and mirrorForGoofy is true).

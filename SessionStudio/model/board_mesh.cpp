@@ -76,15 +76,8 @@ bool Fin(const FTr& t) {
     return std::isfinite(t.px) && std::isfinite(t.py) && std::isfinite(t.pz) && std::isfinite(t.qx) && std::isfinite(t.qy) &&
            std::isfinite(t.qz) && std::isfinite(t.qw) && std::fabs(t.px) < 1e5f && std::fabs(t.py) < 1e5f && std::fabs(t.pz) < 1e5f;
 }
-float Kick(float x) {   // height of the deck over the flat part: nose and tail rise past the trucks
-    const float e = std::max(0.f, std::fabs(x) - 22.f);
-    return 0.36f * (e < 6.f ? e * e / 12.f : e - 3.f);
-}
-float KickSlope(float x) {
-    const float e = std::max(0.f, std::fabs(x) - 22.f);
-    const float s = 0.36f * (e < 6.f ? e / 6.f : 1.f);
-    return x < 0.f ? -s : s;
-}
+float Kick(float x) { return DeckKick(x); }             // nose and tail rise past the trucks (board.h, shared with the feet)
+float KickSlope(float x) { return DeckKickSlope(x); }
 float HalfWidth(float x) {
     const float ax = std::fabs(x), flat = kDeckHalfLength - kDeckHalfWidth;
     if (ax <= flat) return kDeckHalfWidth;

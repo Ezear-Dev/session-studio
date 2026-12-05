@@ -142,6 +142,8 @@ inline bool BeginPanel(const char* name, ImGuiWindowFlags flags, bool* open = nu
 }
 
 // ------------------------------------------------------------------ P6 lot 2: limbs (ideas from Skate Style's limb wheel)
+// v0.32: the bones that stand for the knee (a grind's knee handle)
+inline bool IsKneeBone(const std::string& n) { return n.find("Thigh") != std::string::npos || n.find("Calf") != std::string::npos; }
 inline const char* kLimbBoneName[7] = {"AMXX_L_Hand", "AMXX_R_Hand", "AMXX_L_Foot", "AMXX_R_Foot", "AMXX_Pelvis", "AMXX_Head", "AMXX_Spine2"};
 inline const char* kLimbLabel[7] = {"L Hand", "R Hand", "L Foot", "R Foot", "Pelvis", "Head", "Chest"};
 inline const char* kLimbLong[7] = {"Left hand", "Right hand", "Left foot", "Right foot", "Pelvis", "Head", "Chest"};

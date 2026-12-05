@@ -216,7 +216,7 @@ bool EditorDoc::OpenClip(const std::string& json, const std::string& file, std::
 }
 
 std::string EditorDoc::SaveText(std::string& err) const {
-    if (clip_.tracks.empty() && clip_.pelvis.empty()) { err = "the clip has no key: set at least one key (K) before saving"; return ""; }
+    if (clip_.tracks.empty() && clip_.pelvis.empty() && !HasBoardFeet(clip_)) { err = "the clip has no key: set at least one key (K) before saving"; return ""; }
     Clip saved = clip_;
     if (IsTrickClip()) {
         saved.loop = false; saved.drive = Drive::Time;   // a trick never loops, driven by time
@@ -406,6 +406,10 @@ void EditorDoc::ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool r
         float off[3];
         PelvisOffset(t, off);
         ApplyPelvisOffset(out.data(), n, rig_, off);
+        BoardPose deck;   // v0.32 (same code as the player): the recorded deck, as the game's in game
+        const BoardFeet& f = feetOverride_ ? *feetOverride_ : clip_.boardFeet;
+        const bool hasDeck = f.snap && BoardAt(t, deck);   // "Feet snap the board" off: no deck
+        ApplyBoardFeet(out.data(), n, rig_, f, hasDeck ? &deck : nullptr);
     }
 }
 

@@ -1,5 +1,6 @@
 // Session Studio -- 3D stage: limbs, stage toolbar, camera, tool info, the view and its gizmos.
 #include "app_internal.h"
+#include "../model/ik.h"   // ShortestArc (the turn ring of a grind foot)
 
 using namespace app_detail;
 
@@ -11,6 +12,20 @@ int App::LimbBone(int k) const {
     return -1;
 }
 
+// v0.32: a grind's knee (the calf bone stands for it)
+int App::KneeBone(int side) const {
+    const SkeletonFile& s = doc_.skeleton();
+    for (int b = 0; b < (int)s.names.size(); b++) if (s.names[b] == (side == 0 ? "AMXX_L_Calf" : "AMXX_R_Calf")) return b;
+    return -1;
+}
+void App::SelectKnee(int side) {
+    const int b = KneeBone(side);
+    if (b < 0 || !doc_.BoardFeetOn()) return;
+    sel_ = b;
+    ikMode_ = true;
+    Status("knee: drag the arrows, the knee turns; the foot stays on the board");
+}
+
 void App::SelectLimb(int k) {
     const int b = LimbBone(k);
     if (b < 0) return;
@@ -18,6 +33,12 @@ void App::SelectLimb(int k) {
         if (doc_.PelvisBone() < 0) { Status("pelvis not found in the skeleton"); return; }
         sel_ = b;
         Status("pelvis: drag the arrows to raise, lower or shift the body; the feet stay in place");
+        return;
+    }
+    if ((k == 2 || k == 3) && doc_.BoardFeetOn()) {   // v0.32: a grind's foot stays on the board
+        sel_ = b;
+        ikMode_ = true;
+        Status("foot on the board: Pull slides it (vertical arrow: up lifts the heel, down lifts the toes); Rotate turns it flat");
         return;
     }
     if (!doc_.IsEditable(b)) {
@@ -78,8 +99,11 @@ void App::StageOverlays(const ImVec2& p0, const ImVec2& sz) {
     if (BeginOverlay("##tools", ImVec2(p0.x + sz.x * 0.5f, p0.y + m), ImVec2(0.5f, 0.f))) {
         const bool pelvisSel = sel_ >= 0 && sel_ == doc_.PelvisBone();
         int a, b2, c2, d2;
-        const bool ikHere = sel_ >= 0 && sel_ < n && !pelvisSel && doc_.IkHandle(sel_, a, b2, c2, d2) != IkJoint::None;
-        if (ui::Toggle("Rotate##tool", !pelvisSel && !(ikMode_ && ikHere), pelvisSel)) { ikMode_ = false; if (pelvisSel) Status("the pelvis moves: pick another part to rotate"); }
+        const int bSide = sel_ >= 0 && sel_ < n ? doc_.LegSide(sel_) : -1;
+        const bool boardLeg = doc_.BoardFeetOn() && bSide >= 0;   // v0.32: knee and foot of a grind
+        const bool boardKnee = boardLeg && IsKneeBone(doc_.skeleton().names[sel_]);
+        const bool ikHere = sel_ >= 0 && sel_ < n && !pelvisSel && (boardLeg || doc_.IkHandle(sel_, a, b2, c2, d2) != IkJoint::None);
+        if (ui::Toggle("Rotate##tool", !pelvisSel && !(ikMode_ && ikHere) && !boardKnee, pelvisSel || boardKnee)) { ikMode_ = false; if (pelvisSel) Status("the pelvis moves: pick another part to rotate"); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Rotate (I toggles)\nRings around the bone: drag a ring to rotate the bone (and its children).");
         ImGui::SameLine();
         if (ui::Toggle("Pull (IK)##tool", !pelvisSel && ikMode_ && ikHere, pelvisSel || (sel_ >= 0 && !ikHere))) {
@@ -91,7 +115,7 @@ void App::StageOverlays(const ImVec2& p0, const ImVec2& sz) {
         if (ui::Toggle("Move##tool", pelvisSel, !pelvisSel)) { if (!pelvisSel) SelectLimb(4); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Move the pelvis (key 5): raises, lowers or shifts the whole body; the feet stay in place.");
         VSep();
-        const bool rotating = sel_ >= 0 && !pelvisSel && !(ikMode_ && ikHere);
+        const bool rotating = sel_ >= 0 && !pelvisSel && !(ikMode_ && ikHere) && !boardLeg;
         if (ui::Toggle("Local##space", !worldMode_, !rotating)) worldMode_ = false;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Local rings: they follow the bone's orientation.");
         ImGui::SameLine();
@@ -214,6 +238,12 @@ void App::ToolInfo(std::string& what, std::string& tool, ImVec4& col) const {
     for (int k = 0; k < kLimbs; k++) if (LimbBone(k) == sel_) what = kLimbLabel[k];
     if (what.empty()) what = BoneLabelUi(doc_.skeleton().names[sel_]);
     if (sel_ == doc_.PelvisBone()) { tool = "Move (the feet stay)"; col = theme::AccentHi; return; }
+    if (doc_.BoardFeetOn() && doc_.LegSide(sel_) >= 0) {   // v0.32
+        const bool knee = IsKneeBone(doc_.skeleton().names[sel_]);
+        tool = knee ? "Pull the knee (foot on the board)" : ikMode_ ? "Pull: slide the foot, vertical arrow = heel / toes" : "Turn the foot flat";
+        col = ImVec4(0.212f, 0.773f, 0.941f, 1.f);
+        return;
+    }
     int a, b, c, d;
     const IkJoint j = ikMode_ ? doc_.IkHandle(sel_, a, b, c, d) : IkJoint::None;
     if (j != IkJoint::None) {
@@ -572,12 +602,22 @@ void App::ViewPanel() {
     bool limbOk[kLimbs] = {};
     for (int k = 0; k < kLimbs; k++) {
         const int b = LimbBone(k);
-        if (b < 0 || (k == 4 ? doc_.PelvisBone() < 0 : !doc_.IsEditable(b))) continue;
+        if (b < 0 || (k == 4 ? doc_.PelvisBone() < 0 : !doc_.IsEditable(b) && !((k == 2 || k == 3) && doc_.BoardFeetOn()))) continue;
         if (!P(dcsV[b], limbScr[k])) continue;
         limbOk[k] = true;
         const float r = k == 4 ? 8.f : 6.f;
         dl->AddCircle(limbScr[k], r, kLimbCol[k], 0, b == sel_ ? 3.f : 2.f);
         if (k == 4) dl->AddCircleFilled(limbScr[k], 3.f, kLimbCol[k]);
+    }
+    // v0.32: a grind's knees get their own handle (the knee turns, the foot stays on the board)
+    ImVec2 kneeScr[2];
+    bool kneeOk[2] = {};
+    if (doc_.BoardFeetOn()) for (int sd = 0; sd < 2; sd++) {
+        const int b = KneeBone(sd);
+        if (b < 0 || !P(dcsV[b], kneeScr[sd])) continue;
+        kneeOk[sd] = true;
+        dl->AddCircle(kneeScr[sd], 6.f, kLimbCol[2 + sd], 0, b == sel_ ? 3.f : 2.f);
+        dl->AddCircleFilled(kneeScr[sd], 2.f, kLimbCol[2 + sd]);
     }
     // helps (drawn, not ImGui items: nothing may catch the mouse above the rings)
     {   // UI Phase 3 / redesign step 3: what is selected and what a drag does, as a badge under the tools card
@@ -612,6 +652,54 @@ void App::ViewPanel() {
     } else if (poseBlocked) {   // no handle: the game takes the legs back from the catch, or a locked instant
         banners.push_back({lockedHere ? "Start and end are locked to the game's pose: pose between them (Clip settings to unlock)."
                                       : "After the catch, the game takes the legs back: turn on \"Move the legs after the catch\" in Clip settings to pose them.", theme::Warn});
+    } else if (doc_.BoardFeetOn() && sel_ >= 0 && sel_ < n && doc_.LegSide(sel_) >= 0) {
+        // v0.32: a grind's knee or foot. The handle sets the clip's boardFeet (the foot stays on the board in game)
+        const int side = doc_.LegSide(sel_);
+        const bool knee = IsKneeBone(s.names[sel_]);
+        int joint = -1;
+        for (int b = 0; b < n; b++) if (s.names[b] == std::string(side == 0 ? "AMXX_L_" : "AMXX_R_") + (knee ? "Calf" : "Foot")) joint = b;
+        if (joint >= 0) {
+            ImGuizmo::SetOrthographic(false);
+            ImGuizmo::SetDrawlist(dl);
+            ImGuizmo::SetRect(p0.x, p0.y, sz.x, sz.y);
+            float view[16], proj[16], m[16];
+            cam_.View(view);
+            cam_.Proj(aspect, proj);
+            const bool turn = !knee && !ikMode_;
+            // 2026-12-05 (owner: the rings spun out of control): the turn ring is built on the turn axis itself (its X)
+            // and adds the step ImGuizmo made this frame, never an absolute rotation read back from the foot
+            FTr hm = dcs[joint];
+            Quat ringQ = QIdent;
+            float tax[3];
+            if (turn && doc_.BoardFootTurnAxis(side, t_, tax)) {
+                const float x[3] = {1.f, 0.f, 0.f};
+                ringQ = ShortestArc(x, tax);
+                const FTr r = Disp(FTr{ringQ.x, ringQ.y, ringQ.z, ringQ.w, cs[joint].px, cs[joint].py, cs[joint].pz, 0, 1, 1, 1, 0});
+                hm.qx = r.qx; hm.qy = r.qy; hm.qz = r.qz; hm.qw = r.qw;
+            }
+            BoneMatrix(hm, m);
+            const float given[3] = {m[12], m[13], m[14]};
+            if (ImGuizmo::Manipulate(view, proj, turn ? ImGuizmo::ROTATE_X : ImGuizmo::TRANSLATE, turn ? ImGuizmo::LOCAL : ImGuizmo::WORLD, m)) {
+                if (!dragCheckpointed_) { doc_.Checkpoint(knee ? "knee" : turn ? "foot turn" : "foot"); dragCheckpointed_ = true; }
+                const float target[3] = {m[12], -m[13], m[14]};
+                bool ok = true;
+                if (knee) ok = doc_.BoardKneeToward(side, target, t_);
+                else if (turn) {
+                    Quat qd;
+                    if (MatrixRotation(m, qd)) {
+                        const Quat step = QNorm(QMul(UndispQ(qd), QInv(ringQ)));
+                        const float v = step.x * tax[0] + step.y * tax[1] + step.z * tax[2];
+                        doc_.BoardFootTurnBy(side, 2.f * std::atan2(v, step.w) * 57.29578f);
+                    }
+                } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2])
+                    ok = doc_.BoardFootLiftTo(side, target, t_);   // the vertical arrow: heel up, or toes up going down
+                else ok = doc_.BoardFootTo(side, target, t_);     // the other arrows: slide on the deck
+                if (!ok) Status("not possible here");
+            }
+            usingGizmo = ImGuizmo::IsUsing();
+            ImVec2 a;
+            if (P(dcs[joint], a)) dl->AddCircle(a, 9.f, kColSel, 0, 2.f);
+        }
     } else if (ikKind != IkJoint::None) {
         const int joint = ikKind == IkJoint::Mid ? ikF : ikKind == IkJoint::Root ? ikU : ikH;
         const bool leg = IsLegBone(s.names[sel_]);
@@ -685,7 +773,7 @@ void App::ViewPanel() {
 
     // ImGuizmo remembers where its last handle was: it only counts when a handle was drawn this frame (else, once nothing
     // is selected, clicks there would be ignored)
-    const bool handleShown = !landLockedHere && !poseBlocked && (ikKind != IkJoint::None || (sel_ >= 0 && sel_ == doc_.PelvisBone()) || (sel_ >= 0 && sel_ < n && doc_.IsEditable(sel_)));
+    const bool handleShown = !landLockedHere && !poseBlocked && ((doc_.BoardFeetOn() && sel_ >= 0 && sel_ < n && doc_.LegSide(sel_) >= 0) || ikKind != IkJoint::None || (sel_ >= 0 && sel_ == doc_.PelvisBone()) || (sel_ >= 0 && sel_ < n && doc_.IsEditable(sel_)));
     if (hovered && camDrag_ < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !(handleShown && ImGuizmo::IsOver()) && !usingGizmo) {
         int limbHit = -1;
         float best = 11.f;
@@ -695,13 +783,20 @@ void App::ViewPanel() {
             if (d < best) { best = d; limbHit = k; }
         }
         std::vector<bool> selectable(n);
-        for (int b = 0; b < n; b++) selectable[b] = doc_.IsEditable(b) || b == doc_.PelvisBone();
+        for (int b = 0; b < n; b++) selectable[b] = doc_.IsEditable(b) || b == doc_.PelvisBone() || (doc_.BoardFeetOn() && doc_.LegSide(b) >= 0);
         const int hit = limbHit >= 0 ? -1 : PickBone(cam_, aspect, dcsV, selectable, sz.x, sz.y, io.MousePos.x - p0.x, io.MousePos.y - p0.y);
-        if (limbHit >= 0) SelectLimb(limbHit);
+        int kneeHit = -1;
+        for (int sd = 0; sd < 2; sd++) {
+            if (!kneeOk[sd]) continue;
+            const float d = std::hypot(io.MousePos.x - kneeScr[sd].x, io.MousePos.y - kneeScr[sd].y);
+            if (d < best) { best = d; kneeHit = sd; limbHit = -1; }
+        }
+        if (kneeHit >= 0) SelectKnee(kneeHit);
+        else if (limbHit >= 0) SelectLimb(limbHit);
         else if (hit >= 0) sel_ = hit;
         else if (sel_ >= 0) {
             const int any = PickBone(cam_, aspect, dcsV, std::vector<bool>(n, true), sz.x, sz.y, io.MousePos.x - p0.x, io.MousePos.y - p0.y);
-            if (any >= 0 && IsLegBone(s.names[any]) && !doc_.IsTrickClip()) Status("legs can only be edited in a trick clip (the feet stay on the board)");
+            if (any >= 0 && IsLegBone(s.names[any]) && !doc_.IsTrickClip() && !doc_.BoardFeetOn()) Status("legs can only be edited in a trick clip (the feet stay on the board)");
             // 2026-11-27: a click in the void deselects. On the body (or, in the skeleton view, near a bone) it does not:
             // that is a click that missed a joint, not the void
             const float cx = io.MousePos.x - p0.x, cy = io.MousePos.y - p0.y;

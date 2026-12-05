@@ -167,7 +167,7 @@ void App::InspectorSelection() {
         ImGui::TextWrapped("Pick a body part: click it in the view, or here.");
         for (int k = 0; k < kLimbs; k++) {
             const int b = LimbBone(k);
-            const bool off = b < 0 || (k == 4 ? doc_.PelvisBone() < 0 : !doc_.IsEditable(b));
+            const bool off = b < 0 || (k == 4 ? doc_.PelvisBone() < 0 : !doc_.IsEditable(b) && !((k == 2 || k == 3) && doc_.BoardFeetOn()));
             char lb[64];
             snprintf(lb, sizeof(lb), "%s   (%d)##guide%d", kLimbLong[k], k + 1, k);
             if (off) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.45f);
@@ -175,7 +175,12 @@ void App::InspectorSelection() {
             if (off) ImGui::PopStyleVar();
             if (off && ImGui::IsItemHovered()) ImGui::SetTooltip(k == 2 || k == 3 ? "Feet can only be edited in a trick clip." : "Not available for this clip.");
         }
-        ImGui::TextDisabled("Legs are edited in trick clips.");
+        if (doc_.BoardFeetOn()) {   // v0.32: knees, with the feet kept on the board
+            if (ImGui::Button("Left knee##guideK0", ImVec2(-1, 0))) SelectKnee(0);
+            if (ImGui::Button("Right knee##guideK1", ImVec2(-1, 0))) SelectKnee(1);
+            InspectorBoardFeet();
+        }
+        else ImGui::TextDisabled("Legs are edited in trick clips.");
     }
     if (doc_.HasPending() && !autoKey_) {
         if (ImGui::Button("Set key (K)")) CommitKeyNow();
@@ -214,6 +219,61 @@ void App::InspectorSelection() {
     }
 }
 
+// v0.32: the legs of a grind clip, feet kept where the game puts them on the board (clip field boardFeet)
+void App::InspectorBoardFeet() {
+    Clip& c = doc_.clip();
+    ImGui::SeparatorText("Feet on the board");
+    ImGui::TextDisabled("%s", "Pick a knee or a foot in the view, or set the values here.");
+    BoardFeet& f = c.boardFeet;
+    const char* side[2] = {"Left", "Right"};
+    for (int s = 0; s < 2; s++) {
+        ImGui::PushID(s);
+        ImGui::TextUnformatted(side[s]);
+        {
+            const EditorDoc::State st = doc_.SaveState();
+            float v = f.knee[s];
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.f);
+            if (ImGui::SliderFloat("knee", &v, -kKneeOutMax, kKneeOutMax, "%.0f deg")) f.knee[s] = std::round(v);
+            if (ImGui::IsItemActivated()) doc_.CheckpointState(st, "knee");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Turns the knee out (+) or in (-). The foot does not move.\nCtrl+click: type a value.");
+        }
+        {
+            const EditorDoc::State st = doc_.SaveState();
+            float v[2] = {f.slide[s][0], f.slide[s][1]};
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.f);
+            if (ImGui::DragFloat2("slide", v, 0.1f, -kFootSlideMax, kFootSlideMax, "%.1f cm"))
+                for (int k = 0; k < 2; k++) f.slide[s][k] = std::round(std::clamp(v[k], -kFootSlideMax, kFootSlideMax) * 10.f) / 10.f;
+            if (ImGui::IsItemActivated()) doc_.CheckpointState(st, "foot slide");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Slides the foot on the board (cm, along the sole: across, along the foot).\nOr pick the foot in the view and Pull it.");
+        }
+        {
+            const EditorDoc::State st = doc_.SaveState();
+            float v = f.turn[s];
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.f);
+            if (ImGui::SliderFloat("turn", &v, -kFootTurnMax, kFootTurnMax, "%.0f deg")) f.turn[s] = std::round(v);
+            if (ImGui::IsItemActivated()) doc_.CheckpointState(st, "foot turn");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Turns the foot flat on the board.\nOr pick the foot in the view, Rotate, and drag its ring.");
+        }
+        {
+            const EditorDoc::State st = doc_.SaveState();
+            float v = f.lift[s];
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.f);
+            if (ImGui::SliderFloat("lift", &v, -kTipLiftMax, kHeelLiftMax, v >= 0.f ? "heel %.0f deg" : "toes %.0f deg")) f.lift[s] = std::round(v);
+            if (ImGui::IsItemActivated()) doc_.CheckpointState(st, "foot lift");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "+ lifts the heel: the foot pivots on its ball, the toes bend and stay flat on the board.\n- lifts the toes: the foot pivots on the heel.\nOr pick the foot, Pull, and drag its vertical arrow (up: heel, down: toes).\nCtrl+click: type a value.");
+        }
+        ImGui::PopID();
+    }
+    {
+        bool snap = f.snap;
+        if (ui::Switch("##feetsnap", &snap, "Feet snap the board")) { doc_.Checkpoint("feet snap the board"); f.snap = snap; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "On (default): the feet slide and turn on the board, follow its nose and tail, and stay on it\n(the middle of the sole; the tip when the heel is up).\nOff: the same settings, but nothing holds the feet on the board. Needs the mod v0.32.");
+    }
+    if (f.Any() && ImGui::SmallButton("Back to the game's feet")) { doc_.Checkpoint("feet on the board"); const bool keep = f.snap; f = BoardFeet{}; f.snap = keep; }
+    ImGui::TextDisabled("%s", "The same for the whole clip. Needs the mod v0.32.");
+    ImGui::Spacing();
+}
+
 void App::InspectorClip() {
     Clip& c = doc_.clip();
     char nm[128];
@@ -250,6 +310,7 @@ void App::InspectorClip() {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A single pose, applied all the time over the game's animation\n(walking, pushing, riding...): nothing to loop. The time bar is only\nused to see the game animation. Unticked: keys over time, looping.");
     }
+    if (c.states & ST_Grind) InspectorBoardFeet();
     if (hasComp_) {   // 2026-11-27 (user: one timeline, two files): the landing of this trick, on the same timeline
         ImGui::SeparatorText("Landing");
         bool locked = landLocked_;

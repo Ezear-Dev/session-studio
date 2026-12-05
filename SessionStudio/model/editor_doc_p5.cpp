@@ -11,6 +11,117 @@ int Side(const std::string& n) { return n.find("_L_") != std::string::npos ? 0 :
 std::string Short(const std::string& n) { return n.rfind("AMXX_", 0) == 0 ? n.substr(5) : n; }
 } // namespace
 
+// ------------------------------------------------------------------ v0.32 feet on the board
+int EditorDoc::LegSide(int bone) const {
+    if (!rig_.Ok() || bone < 0 || bone >= BoneCount()) return -1;
+    for (int s = 0; s < 2; s++)
+        if (bone == rig_.thigh[s] || bone == rig_.calf[s] || ((int)rig_.footSide.size() > bone && rig_.footSide[bone] == s)) return s;
+    return -1;
+}
+
+namespace {
+float Tenth(float v) { return std::round(v * 10.f) / 10.f; }
+}
+
+bool EditorDoc::BoardKneeToward(int side, const float target[3], float t) {
+    if (!BoardFeetOn() || side < 0 || side > 1) return false;
+    BoardFeet base = clip_.boardFeet;
+    base.knee[side] = 0.f;
+    std::vector<FTr> cs;
+    feetOverride_ = &base;
+    ComponentPose(t, cs, false);
+    feetOverride_ = nullptr;
+    const float k = KneeOutToward(cs.data(), rig_, side, target);
+    if (!std::isfinite(k)) return false;
+    clip_.boardFeet.knee[side] = std::round(k);
+    return true;
+}
+
+bool EditorDoc::BoardFootTo(int side, const float target[3], float t) {
+    if (!BoardFeetOn() || side < 0 || side > 1) return false;
+    BoardFeet base = clip_.boardFeet;
+    base.slide[side][0] = base.slide[side][1] = 0.f;
+    base.turn[side] = 0.f;
+    std::vector<FTr> cs;
+    feetOverride_ = &base;
+    ComponentPose(t, cs, false);
+    feetOverride_ = nullptr;
+    float sl[2];
+    BoardPose deck;
+    FootSlideToward(cs.data(), rig_, side, target, sl, (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr);
+    clip_.boardFeet.slide[side][0] = Tenth(sl[0]);
+    clip_.boardFeet.slide[side][1] = Tenth(sl[1]);
+    return true;
+}
+
+bool EditorDoc::BoardFootTurnTo(int side, Quat footComp, float t) {
+    if (!BoardFeetOn() || side < 0 || side > 1) return false;
+    BoardFeet base = clip_.boardFeet;   // 2026-12-05: the rings turn the foot flat (its X) and lift heel / toes (its Z)
+    base.turn[side] = 0.f;
+    base.lift[side] = 0.f;
+    std::vector<FTr> cs;
+    feetOverride_ = &base;
+    ComponentPose(t, cs, false);
+    feetOverride_ = nullptr;
+    BoardPose deck;
+    float turn, lift;
+    FootTurnLiftOf(cs.data(), rig_, side, footComp, (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr, turn, lift);
+    clip_.boardFeet.turn[side] = std::round(turn);
+    clip_.boardFeet.lift[side] = std::round(lift);
+    return true;
+}
+
+bool EditorDoc::BoardFootTurnAxis(int side, float t, float axis[3]) const {
+    if (!BoardFeetOn() || side < 0 || side > 1) return false;
+    std::vector<FTr> cs;
+    ComponentPose(t, cs, false);
+    BoardPose deck;
+    FootTurnAxis(cs.data(), rig_, side, (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr, axis);
+    return true;
+}
+
+void EditorDoc::BoardFootTurnBy(int side, float deg) {
+    if (!BoardFeetOn() || side < 0 || side > 1 || !std::isfinite(deg)) return;
+    float& v = clip_.boardFeet.turn[side];
+    v = std::clamp(v + deg, -kFootTurnMax, kFootTurnMax);
+}
+
+bool EditorDoc::BoardFootLiftTo(int side, const float target[3], float t) {
+    if (!BoardFeetOn() || side < 0 || side > 1) return false;
+    BoardFeet base = clip_.boardFeet;   // the pose without this lift: the height is measured from its ankle
+    base.lift[side] = 0.f;
+    std::vector<FTr> cs;
+    feetOverride_ = &base;
+    ComponentPose(t, cs, false);
+    feetOverride_ = nullptr;
+    BoardPose deck;
+    const BoardPose* dk = (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr;
+    float up[3];
+    FootLiftUp(cs.data(), rig_, side, dk, up);
+    const FTr& A = cs[rig_.foot[side]];
+    const float d = (target[0] - A.px) * up[0] + (target[1] - A.py) * up[1] + (target[2] - A.pz) * up[2];
+    float lift;
+    if (d <= 0.f) lift = std::max(-kTipLiftMax, d * 3.f);   // down: the toes rise (the ankle stays, so 3 deg per cm)
+    else {   // up: the heel lift whose ankle reaches that height (the rise grows with the angle)
+        auto rise = [&](float deg) {
+            std::vector<FTr> p = cs;
+            BoardFeet one;
+            one.lift[side] = deg;
+            ApplyBoardFeet(p.data(), (int)p.size(), rig_, one, dk);
+            const FTr& B = p[rig_.foot[side]];
+            return (B.px - A.px) * up[0] + (B.py - A.py) * up[1] + (B.pz - A.pz) * up[2];
+        };
+        float lo = 0.f, hi = kHeelLiftMax;
+        if (rise(hi) <= d) lift = hi;
+        else {
+            for (int i = 0; i < 16; i++) { const float mid = 0.5f * (lo + hi); (rise(mid) < d ? lo : hi) = mid; }
+            lift = 0.5f * (lo + hi);
+        }
+    }
+    clip_.boardFeet.lift[side] = std::round(lift);
+    return true;
+}
+
 // ------------------------------------------------------------------ IK
 bool EditorDoc::IkChain(int bone, int& upper, int& fore, int& hand) const {
     if (bone < 0 || bone >= BoneCount()) return false;

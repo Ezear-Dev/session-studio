@@ -62,3 +62,53 @@ TEST(grind_new_clip_is_a_held_pose) {
     doc.NewClip(m);
     CHECK(!doc.clip().hold);   // the other loops are unchanged
 }
+
+TEST(grind_board_feet_field) {
+    const std::string old = R"({"format":"sanim","version":1,"name":"g","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{"AMXX_Head":[{"t":0,"q":[0,0,0,1]}]}})";
+    Clip c; std::string err;
+    CHECK(ParseClip(old, "g", c, err));
+    CHECK(!HasBoardFeet(c));
+    CHECK(ClipToJson(c).find("boardFeet") == std::string::npos);   // an old clip is written as before
+    c.boardFeet.knee[1] = -15.f;
+    const std::string js = ClipToJson(c);
+    CHECK(js.find("boardFeet") != std::string::npos && js.find("left") == std::string::npos);
+    Clip back;
+    CHECK(ParseClip(js, "g", back, err));
+    CHECK(back.boardFeet.knee[0] == 0.f && back.boardFeet.knee[1] == -15.f);
+    CHECK(ClipToJson(back) == js);
+    // a clip with only knee settings is a clip
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"knee":10}}})", "k", back, err));
+    CHECK(back.boardFeet.knee[0] == 10.f);
+    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"knee":200}}})", "k", back, err));
+}
+
+TEST(grind_board_feet_slide_turn_field) {
+    Clip c; std::string err;
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"right":{"slide":[2.5,-1],"turn":20}}})", "k", c, err));
+    CHECK(c.boardFeet.slide[1][0] == 2.5f && c.boardFeet.slide[1][1] == -1.f && c.boardFeet.turn[1] == 20.f && c.boardFeet.knee[1] == 0.f);
+    Clip back;
+    CHECK(ParseClip(ClipToJson(c), "k", back, err));
+    CHECK(ClipToJson(back) == ClipToJson(c));
+    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"slide":[50,0]}}})", "k", back, err));
+}
+
+TEST(grind_board_feet_lift_field) {
+    Clip c; std::string err;
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"lift":-15}}})", "k", c, err));
+    CHECK(c.boardFeet.lift[0] == -15.f && HasBoardFeet(c));
+    Clip back;
+    CHECK(ParseClip(ClipToJson(c), "k", back, err) && back.boardFeet.lift[0] == -15.f);
+    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"lift":80}}})", "k", back, err));
+}
+
+// 2026-12-05 (owner): "Feet snap the board", on by default, written only when off
+TEST(grind_board_feet_snap_option) {
+    Clip c; std::string err;
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"knee":10}}})", "k", c, err));
+    CHECK(c.boardFeet.snap);
+    CHECK(ClipToJson(c).find("snap") == std::string::npos);
+    c.boardFeet.snap = false;
+    Clip back;
+    CHECK(ParseClip(ClipToJson(c), "k", back, err) && !back.boardFeet.snap && back.boardFeet.knee[0] == 10.f);
+    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"snap":3,"left":{"knee":10}}})", "k", back, err));
+}

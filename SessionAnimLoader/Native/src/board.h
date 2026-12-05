@@ -11,6 +11,19 @@ struct BoardPose {
     Quat q = QIdent;
 };
 
+// the deck's profile along its length (x = cm from the deck's middle, + toward the nose): the height of the deck over
+// its flat part, and its slope. The editor's board model (nose and tail rise past the trucks at 22 cm, up to 0.36 cm
+// per cm): an approximation, the game's deck was not measured.
+inline float DeckKick(float x) {
+    const float a = x < 0.f ? -x : x, e = a > 22.f ? a - 22.f : 0.f;
+    return 0.36f * (e < 6.f ? e * e / 12.f : e - 3.f);
+}
+inline float DeckKickSlope(float x) {
+    const float a = x < 0.f ? -x : x, e = a > 22.f ? a - 22.f : 0.f;
+    const float s = 0.36f * (e < 6.f ? e / 6.f : 1.f);
+    return x < 0.f ? -s : s;
+}
+
 constexpr int kBoardValues = 17;           // numbers the Lua sends, in the order below
 constexpr double kBoardMaxDist = 200.0;    // cm from the skater mesh: farther is a loose or a stale board
 

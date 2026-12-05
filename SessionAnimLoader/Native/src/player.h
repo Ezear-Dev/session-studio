@@ -72,6 +72,7 @@ public:
     // weight. Without this, ExpandedTricks leg IK ("legs reach", planted feet) started again from our knee
     // and foot and stretched or twisted the shin. Returns the number of rewritten bones (0 if nothing to redo).
     int PostApply(FTr* cs, int n);
+    int PostLegs(FTr* cs);         // the leg replay and anti-stretch of PostApply
     // Game local rotations (before our layer) read on the last applied frame.
     void SnapshotGameLocals(Quat* out, int n) const;
     // P6: game local positions (before our layer) on the last frame: 3 floats per bone
@@ -130,6 +131,7 @@ private:
         Quat key[kMaxBones];
         float pel[3];              // P6 lot 2: pelvis offset of the clip (as written, mirrored when applied)
         bool hasPel;
+        BoardFeet feet;            // v0.32: the clip's boardFeet, as written (kept when frozen)
         Mode mode;
         // 2026-11-26 multiplayer
         uint32_t netId, netHash;   // of the clip the layer started with (kept when frozen)
@@ -177,6 +179,10 @@ private:
     int legRoot_[kMaxBones] = {};   // P6: first leg bone of the chain (the thigh); -1 outside the legs
     float legWrote_[kMaxBones] = {};   // P6: weight written by our clips on each leg chain (index = its thigh)
     bool postReady_ = false;
+    bool feetReady_ = false;      // v0.32: boardFeet to apply in PostApply (on the final pose)
+    bool postBoardOk_ = false;
+    BoardFeet postFeet_;
+    BoardPose postBoard_;
     float outP_[kMaxBones][3] = {};   // P6: local positions we compose with (game ones, own lengths for the legs we write)
     float refP_[kMaxBones][3] = {};   // P6: reference local positions (bone lengths), SetRefPositions
     bool haveRef_ = false;
