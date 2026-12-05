@@ -253,3 +253,26 @@ TEST(feet_keys_from_zero_do_not_jump) {
     CHECK(LegGap(a, b) < 0.1f);
     CHECK(!d.clip().boardFeet.placed[0]);
 }
+
+// owner's report (2026-12-05): Held Pose off, snap off, an arm keyed mid-clip, snap on again: the arm keys must stay
+TEST(snap_back_on_keeps_the_arm_keys) {
+    EditorDoc d;
+    CHECK(Open(d));
+    d.SetHold(false, 0.f);
+    d.SetFeetSnap(false, 0.f);
+    const int arm = RIdx("AMXX_R_UpperArm");
+    d.SetPending(arm, QFromRotatorDeg(0, 45, 0));
+    d.CommitKey(0.9f);
+    const std::vector<float> keys = d.KeyTimes(arm);
+    CHECK(keys.size() == 2);
+    d.SetFeetSnap(true, 0.9f);
+    CHECK(d.KeyTimes(arm) == keys && !d.IsHold());
+    bool row = false;
+    for (const auto& g : d.KeyGroups(false)) for (int b : g.bones) row = row || b == arm;
+    CHECK(row && d.KeyTimesBones({arm}) == keys);
+    std::string err;
+    const std::string text = d.SaveText(err);
+    EditorDoc again;
+    CHECK(Open(again) && again.OpenClip(text, "g.sanim", err));
+    CHECK(again.KeyTimes(arm) == keys && !again.IsHold());
+}
