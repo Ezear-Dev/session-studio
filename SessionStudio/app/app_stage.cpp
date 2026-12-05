@@ -35,7 +35,7 @@ void App::SelectLimb(int k) {
         Status("pelvis: drag the arrows to raise, lower or shift the body; the feet stay in place");
         return;
     }
-    if ((k == 2 || k == 3) && doc_.BoardFeetOn()) {   // v0.32: a grind's foot stays on the board
+    if ((k == 2 || k == 3) && doc_.BoardLeg(b)) {   // v0.32: a grind's foot stays on the board
         sel_ = b;
         ikMode_ = true;
         Status("foot on the board: Pull slides it (vertical arrow: up lifts the heel, down lifts the toes); Rotate turns it flat");
@@ -100,7 +100,7 @@ void App::StageOverlays(const ImVec2& p0, const ImVec2& sz) {
         const bool pelvisSel = sel_ >= 0 && sel_ == doc_.PelvisBone();
         int a, b2, c2, d2;
         const int bSide = sel_ >= 0 && sel_ < n ? doc_.LegSide(sel_) : -1;
-        const bool boardLeg = doc_.BoardFeetOn() && bSide >= 0;   // v0.32: knee and foot of a grind
+        const bool boardLeg = bSide >= 0 && doc_.BoardLeg(sel_);   // v0.32: knee and foot of a grind
         const bool boardKnee = boardLeg && IsKneeBone(doc_.skeleton().names[sel_]);
         const bool ikHere = sel_ >= 0 && sel_ < n && !pelvisSel && (boardLeg || doc_.IkHandle(sel_, a, b2, c2, d2) != IkJoint::None);
         if (ui::Toggle("Rotate##tool", !pelvisSel && !(ikMode_ && ikHere) && !boardKnee, pelvisSel || boardKnee)) { ikMode_ = false; if (pelvisSel) Status("the pelvis moves: pick another part to rotate"); }
@@ -652,7 +652,7 @@ void App::ViewPanel() {
     } else if (poseBlocked) {   // no handle: the game takes the legs back from the catch, or a locked instant
         banners.push_back({lockedHere ? "Start and end are locked to the game's pose: pose between them (Clip settings to unlock)."
                                       : "After the catch, the game takes the legs back: turn on \"Move the legs after the catch\" in Clip settings to pose them.", theme::Warn});
-    } else if (doc_.BoardFeetOn() && sel_ >= 0 && sel_ < n && doc_.LegSide(sel_) >= 0) {
+    } else if (sel_ >= 0 && sel_ < n && doc_.BoardLeg(sel_)) {
         // v0.32: a grind's knee or foot. The handle sets the clip's boardFeet (the foot stays on the board in game)
         const int side = doc_.LegSide(sel_);
         const bool knee = IsKneeBone(s.names[sel_]);
@@ -671,15 +671,27 @@ void App::ViewPanel() {
             FTr hm = dcs[joint];
             Quat ringQ = QIdent;
             float tax[3];
+            float rax[3] = {0.f, 0.f, 0.f};
             if (turn && doc_.BoardFootTurnAxis(side, t_, tax)) {
                 const float x[3] = {1.f, 0.f, 0.f};
                 ringQ = ShortestArc(x, tax);
+                if (doc_.BoardFootRollAxis(side, t_, rax)) {   // the ring's Z along the shoe (square to the turn axis)
+                    const float d = rax[0] * tax[0] + rax[1] * tax[1] + rax[2] * tax[2];
+                    float z[3] = {0.f, 0.f, 1.f}, f[3] = {rax[0] - d * tax[0], rax[1] - d * tax[1], rax[2] - d * tax[2]};
+                    const float l = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+                    if (l > 1e-3f) {
+                        for (float& v : f) v /= l;
+                        QRotVec(ringQ, z[0], z[1], z[2]);
+                        ringQ = QNorm(QMul(ShortestArc(z, f), ringQ));
+                        for (int k = 0; k < 3; k++) rax[k] = f[k];
+                    }
+                }
                 const FTr r = Disp(FTr{ringQ.x, ringQ.y, ringQ.z, ringQ.w, cs[joint].px, cs[joint].py, cs[joint].pz, 0, 1, 1, 1, 0});
                 hm.qx = r.qx; hm.qy = r.qy; hm.qz = r.qz; hm.qw = r.qw;
             }
             BoneMatrix(hm, m);
             const float given[3] = {m[12], m[13], m[14]};
-            if (ImGuizmo::Manipulate(view, proj, turn ? ImGuizmo::ROTATE_X : ImGuizmo::TRANSLATE, turn ? ImGuizmo::LOCAL : ImGuizmo::WORLD, m)) {
+            if (ImGuizmo::Manipulate(view, proj, turn ? (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Z) : ImGuizmo::TRANSLATE, turn ? ImGuizmo::LOCAL : ImGuizmo::WORLD, m)) {
                 if (!dragCheckpointed_) { doc_.Checkpoint(knee ? "knee" : turn ? "foot turn" : "foot"); dragCheckpointed_ = true; }
                 const float target[3] = {m[12], -m[13], m[14]};
                 bool ok = true;
@@ -689,12 +701,23 @@ void App::ViewPanel() {
                     if (MatrixRotation(m, qd)) {
                         const Quat step = QNorm(QMul(UndispQ(qd), QInv(ringQ)));
                         const float v = step.x * tax[0] + step.y * tax[1] + step.z * tax[2];
-                        doc_.BoardFootTurnBy(side, 2.f * std::atan2(v, step.w) * 57.29578f, t_);
+                        const float turnBy = 2.f * std::atan2(v, step.w) * 57.29578f;
+                        const float u = step.x * rax[0] + step.y * rax[1] + step.z * rax[2];
+                        const float rollBy = 2.f * std::atan2(u, step.w) * 57.29578f;
+                        // one gesture, one ring: the first step says which (2026-12-06: a roll drag must never turn)
+                        if (!rollLock_ && std::max(std::fabs(rollBy), std::fabs(turnBy)) > 0.05f) rollLock_ = std::fabs(rollBy) > std::fabs(turnBy) ? 2 : 1;
+                        if (rollLock_ == 2) doc_.BoardFootRollBy(side, rollBy, t_);
+                        else if (rollLock_ == 1) doc_.BoardFootTurnBy(side, turnBy, t_);
+                        const BoardFeet shown = doc_.FeetAt(t_);
+                        char msg[80];
+                        snprintf(msg, sizeof(msg), rollLock_ == 2 ? "roll on the edge: %.0f deg (at most 8)" : "turn flat: %.0f deg", rollLock_ == 2 ? shown.roll[side] : shown.turn[side]);
+                        if (status_ != msg) Status(msg);
                     }
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2])
                     ok = doc_.BoardFootLiftTo(side, target, t_);   // the vertical arrow: heel up, or toes up going down
                 else ok = doc_.BoardFootTo(side, target, t_);     // the other arrows: slide on the deck
                 if (!ok) Status("not possible here");
+                if (doc_.TakeDetached()) Status("the foot came off the board: drag it freely, bring it back near the deck to attach it");
             }
             usingGizmo = ImGuizmo::IsUsing();
             ImVec2 a;
@@ -769,11 +792,11 @@ void App::ViewPanel() {
         }
         usingGizmo = ImGuizmo::IsUsing();
     }
-    if (!usingGizmo) dragCheckpointed_ = false;
+    if (!usingGizmo) { dragCheckpointed_ = false; rollLock_ = 0; }
 
     // ImGuizmo remembers where its last handle was: it only counts when a handle was drawn this frame (else, once nothing
     // is selected, clicks there would be ignored)
-    const bool handleShown = !landLockedHere && !poseBlocked && ((doc_.BoardFeetOn() && sel_ >= 0 && sel_ < n && doc_.LegSide(sel_) >= 0) || ikKind != IkJoint::None || (sel_ >= 0 && sel_ == doc_.PelvisBone()) || (sel_ >= 0 && sel_ < n && doc_.IsEditable(sel_)));
+    const bool handleShown = !landLockedHere && !poseBlocked && ((sel_ >= 0 && sel_ < n && doc_.BoardLeg(sel_)) || ikKind != IkJoint::None || (sel_ >= 0 && sel_ == doc_.PelvisBone()) || (sel_ >= 0 && sel_ < n && doc_.IsEditable(sel_)));
     if (hovered && camDrag_ < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !(handleShown && ImGuizmo::IsOver()) && !usingGizmo) {
         int limbHit = -1;
         float best = 11.f;

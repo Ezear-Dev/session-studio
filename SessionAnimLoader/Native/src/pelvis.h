@@ -46,11 +46,16 @@ struct BoardFeet {
     bool snap = true;
     // 2026-12-05: a keyed side (never written; set by EvalBoardFeet): placed on the deck all along, also where its values
     // pass through zero, else the foot jumped onto the deck as soon as a keyed value left zero
+    // 2026-12-05 (step 3b): also saved ("on": true) when a foot is attached to the deck with every value at zero
     bool placed[2] = {false, false};
-    bool Side(int s) const { return placed[s] || knee[s] != 0.f || slide[s][0] != 0.f || slide[s][1] != 0.f || turn[s] != 0.f || lift[s] != 0.f; }
+    float roll[2] = {0.f, 0.f};   // degrees about the shoe's length (ankle -> toe): onto an edge, a fine adjustment
+    // 1 = the foot is attached to the deck, 0 = free (posed by the leg keys); in between while a keyed clip goes from
+    // one to the other
+    float on[2] = {1.f, 1.f};
+    bool Side(int s) const { return on[s] > 1e-3f && (placed[s] || knee[s] != 0.f || slide[s][0] != 0.f || slide[s][1] != 0.f || turn[s] != 0.f || lift[s] != 0.f || roll[s] != 0.f); }
     bool Any() const { return Side(0) || Side(1); }
 };
-constexpr float kKneeOutMax = 60.f, kFootSlideMax = 30.f, kFootTurnMax = 90.f, kHeelLiftMax = 60.f, kTipLiftMax = 40.f;
+constexpr float kKneeOutMax = 60.f, kFootSlideMax = 30.f, kFootTurnMax = 90.f, kHeelLiftMax = 60.f, kTipLiftMax = 40.f, kFootRollMax = 8.f;
 // the deck, for keeping a slid foot on it (the editor's board model: 79.5 x 20.5 cm); the ankle stays this far from
 // the deck's ends. A foot the game already put further out may stay there, never go further.
 constexpr float kDeckFootHalfLength = 39.75f - 8.f, kDeckFootHalfWidth = 10.25f;

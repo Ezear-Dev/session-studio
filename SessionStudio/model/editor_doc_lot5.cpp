@@ -69,7 +69,11 @@ void EditorDoc::SetKeyInterp(float t, int bone, int interp) {
         if (bone >= 0 && (int)i != only) continue;
         for (auto& k : clip_.tracks[i].keys) if (std::fabs(k.t - t) < kKeyEps) apply(k.smooth, k.step);
     }
-    for (std::vector<PosKey>* list : PosLists(bone)) for (auto& k : *list) if (std::fabs(k.t - t) < kKeyEps) apply(k.smooth, k.step);
+    for (std::vector<PosKey>* list : PosLists(bone))
+        for (auto& k : *list) if (std::fabs(k.t - t) < kKeyEps) {
+            apply(k.smooth, k.step);
+            if (list == &clip_.feetC[0] || list == &clip_.feetC[1]) k.smooth = false;   // attached / free: never a spline
+        }
 }
 
 int EditorDoc::KeyInterp(float t, int bone) const {

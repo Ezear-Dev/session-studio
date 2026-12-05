@@ -72,7 +72,7 @@ public:
     int BoneCount() const { return (int)skel_.names.size(); }
     // upper body, and the legs in a trick clip; in a looping clip, the legs stay locked
     bool IsEditable(int bone) const {
-        return bone >= 0 && bone < (int)editable_.size() && (editable_[bone] || (leg_[bone] && LegsEditable()));
+        return bone >= 0 && bone < (int)editable_.size() && (editable_[bone] || (leg_[bone] && (LegsEditable() || FreeLeg(bone))));
     }
     // 2026-11-25: the first key put after t = 0 also keys the start with the game's pose (off only in old tests)
     bool autoStartKey = true;
@@ -83,6 +83,17 @@ public:
     // 2026-12-05: a grind clip with "Feet snap the board" off: its legs are posed like any other bone
     bool FreeFeet() const { return (clip_.states & ST_Grind) != 0 && !clip_.boardFeet.snap; }
     bool LegsEditable() const { return IsTrickClip() || IsLandingClip() || FreeFeet(); }
+    // 2026-12-05 (step 3b), grind clips with the snap on: a foot is ATTACHED to the deck (board handles) or FREE (posed
+    // like any bone). Free: it has leg keys and no board settings at that time. Brought near the deck it attaches;
+    // pulled well above it or off its edge it comes free. The instant shown decides what can be edited
+    void SetEditTime(float t) { editT_ = t; }
+    bool FreeSide(int side, float t) const;
+    bool BoardLeg(int bone) const;   // this bone is moved by the board handles now (attached foot of a grind)
+    bool TryAttach(int side, float t);   // a free foot near the deck attaches (a key when not held); true if it did
+    void Detach(int side, float t);      // the foot stays where it is seen, as leg keys, and comes free
+    bool TakeDetached() { const bool d = detached_; detached_ = false; return d; }   // a board handle freed a foot
+    bool BoardFootRollAxis(int side, float t, float axis[3]) const;
+    void BoardFootRollBy(int side, float deg, float t = 0.f);
     // held pose (play.hold): one pose (the keys at t = 0) applied all the time over the game's own animation; the
     // timeline only scrubs the original animation to preview it. Not for one-shot clips (tricks, landing).
     bool CanHold() const { return !IsTrickClip() && !(clip_.states & ST_Landing); }
@@ -384,7 +395,13 @@ private:
     // the position-like key lists that belong to bone (-1 = all): pelvis offset, board feet of its leg
     std::vector<std::vector<PosKey>*> PosLists(int bone);
     std::vector<const std::vector<PosKey>*> PosLists(int bone) const;
-    void StoreFeet(int side, float t, const BoardFeet& f);
+    // startFree: when this makes the side's first keys, the foot was free at the start and stays free there
+    void StoreFeet(int side, float t, const BoardFeet& f, bool startFree = false);
+    bool FreeLeg(int bone) const;   // a leg bone of a free foot at editT_
+    // leg keys giving what is seen at time "at" for side s (keyed at tau); false if the ankle can not be kept exactly
+    bool BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out);
+    float editT_ = 0.f;
+    bool detached_ = false;
 
     SkeletonFile skel_;
     MirrorMap map_;

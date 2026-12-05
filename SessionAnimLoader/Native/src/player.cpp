@@ -461,6 +461,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
     BoardFeet feet;   // v0.32: boardFeet of the layers, weighted, on the skater's own legs
     float snapW = -1.f, feetW = 0.f;
     bool anyKnee = false;
+    float onW[2] = {0.f, 0.f};   // how much each foot is attached to the deck (weighted, as the values)
     for (int i = 0; i < nLayers_; i++) {
         Layer& L = layers_[i];
         EvalLayer(L, gs);
@@ -483,6 +484,8 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
                 feet.lift[s] += f.lift[s] * lw;
                 feet.slide[s][0] += f.slide[s][0] * lw;
                 feet.slide[s][1] += f.slide[s][1] * lw;
+                feet.roll[s] += f.roll[s] * lw;
+                onW[s] += f.on[s] * lw;
             }
             anyKnee = true;
         }
@@ -515,6 +518,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
     // the visible one while it is the right way up (its up within kDeckUprightCos of the skater's: an ollie, a pop, the
     // next grind's tilt; turned toward it at most kDeckTurnDegPerS), else not turned, moved where the board is (a flip out
     // of a grind: the board turns about its length under the feet, they do not turn with it).
+    for (int s = 0; s < 2; s++) feet.on[s] = feetW > 1e-4f ? onW[s] / feetW : 1.f;
     if (!anyKnee) { lastBoardOk_ = false; exitFeetW_ = exitBlend_ = 1.f; grindEntryW_ = 0.f; }
     auto keepFeet = [&]() {
         const float wNow = feetW > 1.f ? 1.f : feetW;

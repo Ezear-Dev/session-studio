@@ -260,7 +260,7 @@ std::vector<std::vector<PosKey>*> EditorDoc::PosLists(int bone) {
     if ((bone < 0 || bone == PelvisBone()) && !clip_.pelvis.empty()) out.push_back(&clip_.pelvis);
     const int side = bone < 0 ? -1 : LegSide(bone);
     for (int s = 0; s < 2; s++)
-        if ((bone < 0 || side == s) && !clip_.feetA[s].empty()) { out.push_back(&clip_.feetA[s]); out.push_back(&clip_.feetB[s]); }
+        if ((bone < 0 || side == s) && !clip_.feetA[s].empty()) { out.push_back(&clip_.feetA[s]); out.push_back(&clip_.feetB[s]); out.push_back(&clip_.feetC[s]); }
     return out;
 }
 
@@ -445,6 +445,7 @@ bool EditorDoc::Pending(int bone, Quat* q) const {
 void EditorDoc::CommitKey(float t) {
     LockGuard lockGuard{*this};   // 2026-11-26: locked start and end, after the change
     if (!std::isfinite(t)) t = 0.f;
+    editT_ = t;   // what may be keyed is what is free at this time
     const float tPose = std::clamp(t, 0.f, clip_.duration);   // the instant shown (its original animation)
     t = KeyTime(tPose);                                        // where the key goes (0 for a held pose)
     // hold keys: a key belongs to one bone only; without them, the new key would change that bone's pose
@@ -530,7 +531,10 @@ void EditorDoc::CommitKey(float t) {
         std::sort(clip_.pelvis.begin(), clip_.pelvis.end(), [](const PosKey& a, const PosKey& b2) { return a.t < b2.t; });
         pelPending_ = false;
     }
+    bool legKeyed[2] = {false, false};
+    for (auto& kv : pending_) if (LegSide(kv.first) >= 0) legKeyed[LegSide(kv.first)] = true;
     pending_.clear();
+    for (int s = 0; s < 2; s++) if (legKeyed[s]) TryAttach(s, tPose);
 }
 
 void EditorDoc::DeleteKeysAt(float t, int bone) {
@@ -727,8 +731,15 @@ void EditorDoc::SetHold(bool on, float t) {
         }
         if (HasFeetKeys(clip_)) {   // the values seen there become the constant ones
             clip_.boardFeet = EvalBoardFeet(clip_, kt, lp);
-            clip_.boardFeet.placed[0] = clip_.boardFeet.placed[1] = false;
-            for (int s = 0; s < 2; s++) { clip_.feetA[s].clear(); clip_.feetB[s].clear(); }
+            BoardFeet& b = clip_.boardFeet;
+            for (int s = 0; s < 2; s++) {
+                if (b.on[s] < 0.5f) b.knee[s] = b.turn[s] = b.lift[s] = b.roll[s] = b.slide[s][0] = b.slide[s][1] = 0.f;
+                // attached with every value at zero: said, else it would read as the game's untouched foot
+                b.placed[s] = b.on[s] >= 0.5f && !clip_.feetA[s].empty() && b.knee[s] == 0.f && b.turn[s] == 0.f && b.lift[s] == 0.f &&
+                              b.roll[s] == 0.f && b.slide[s][0] == 0.f && b.slide[s][1] == 0.f;
+                b.on[s] = 1.f;
+            }
+            for (int s = 0; s < 2; s++) { clip_.feetA[s].clear(); clip_.feetB[s].clear(); clip_.feetC[s].clear(); }
         }
     }
     clip_.hold = on;

@@ -584,8 +584,28 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
         float lift = std::isfinite(f.lift[s]) ? f.lift[s] : 0.f;
         lift = lift > kHeelLiftMax ? kHeelLiftMax : lift < -kTipLiftMax ? -kTipLiftMax : lift;
         if (r.toe[s] < 0) lift = 0.f;
-        if (!f.placed[s] && std::fabs(sl0) < 1e-3f && std::fabs(sl1) < 1e-3f && std::fabs(turn) < 1e-3f && std::fabs(lift) < 1e-3f) continue;
+        const float roll = std::isfinite(f.roll[s]) ? std::max(-kFootRollMax, std::min(kFootRollMax, f.roll[s])) : 0.f;
+        const float on = std::isfinite(f.on[s]) ? std::max(0.f, std::min(1.f, f.on[s])) : 1.f;
+        if (!f.Side(s)) continue;
+        std::vector<FTr> before;   // the pose given (a foot attached only partly goes back toward it)
+        if (on < 0.999f) before.assign(cs, cs + n);
         const FTr& Fb = cs[r.foot[s]];
+        if (roll != 0.f && r.toe[s] >= 0) {   // the foot rolls about ankle -> toe: the ankle does not move
+            float a[3] = {cs[r.toe[s]].px - Fb.px, cs[r.toe[s]].py - Fb.py, cs[r.toe[s]].pz - Fb.pz};
+            const float len = Len3(a);
+            if (len > 1.f) {
+                for (float& x : a) x /= len;
+                const Quat q = AxisAngle(a, roll);
+                const float o[3] = {Fb.px, Fb.py, Fb.pz};
+                for (int i = 0; i < n; i++) {
+                    if (r.footSide[i] != s) continue;
+                    float p[3] = {cs[i].px - o[0], cs[i].py - o[1], cs[i].pz - o[2]};
+                    QRotVec(q, p[0], p[1], p[2]);
+                    cs[i].px = o[0] + p[0]; cs[i].py = o[1] + p[1]; cs[i].pz = o[2] + p[2];
+                    SetQ(cs[i], QNorm(QMul(q, TrQ(cs[i]))));
+                }
+            }
+        }
         const float F0[3] = {Fb.px, Fb.py, Fb.pz};
         float T0[3] = {0.f, 0.f, 0.f};   // the toe as the game had it
         if (r.toe[s] >= 0) { T0[0] = cs[r.toe[s]].px; T0[1] = cs[r.toe[s]].py; T0[2] = cs[r.toe[s]].pz; }
@@ -669,6 +689,28 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
             place(lo, Fn);
         }
         SolveLeg(cs, n, r, s, F0, Fn);
+        if (on < 0.999f) {   // on the way between free and attached
+            // down the chain, each bone in its parent's frame (as Player::BlendLegsToward: blending the positions
+            // themselves cuts the arcs and shortens the leg)
+            const std::vector<FTr> placed(cs, cs + n);
+            auto blend = [&](int i, int p) {
+                auto local = [&](const std::vector<FTr>& pose, float off[3]) {
+                    off[0] = pose[i].px - pose[p].px; off[1] = pose[i].py - pose[p].py; off[2] = pose[i].pz - pose[p].pz;
+                    QRotVec(QInv(TrQ(pose[p])), off[0], off[1], off[2]);
+                    return QMul(QInv(TrQ(pose[p])), TrQ(pose[i]));
+                };
+                float a[3], b[3];
+                const Quat qa = local(before, a), qb = local(placed, b);
+                float o[3] = {a[0] + (b[0] - a[0]) * on, a[1] + (b[1] - a[1]) * on, a[2] + (b[2] - a[2]) * on};
+                QRotVec(TrQ(cs[p]), o[0], o[1], o[2]);
+                cs[i].px = cs[p].px + o[0]; cs[i].py = cs[p].py + o[1]; cs[i].pz = cs[p].pz + o[2];
+                SetQ(cs[i], QNorm(QMul(TrQ(cs[p]), QSlerp(qa, qb, on))));
+            };
+            blend(r.thigh[s], r.pelvis);
+            blend(r.calf[s], r.thigh[s]);
+            blend(r.foot[s], r.calf[s]);
+            for (int i = 0; i < n; i++) if (r.footSide[i] == s && i != r.foot[s]) blend(i, r.foot[s]);   // the toes
+        }
         done = true;
         if (probe && board && shoe) {
             float dx[3], dy[3], up[3];
@@ -701,6 +743,8 @@ BoardFeet MirrorBoardFeet(const FTr* cs, const PelvisRig& r, const BoardFeet& f)
         const int o = 1 - s;
         m.knee[o] = f.knee[s];
         m.placed[o] = f.placed[s];
+        m.on[o] = f.on[s];
+        m.roll[o] = -f.roll[s];   // a mirror rolls the other way
         m.lift[o] = f.lift[s];   // a heel stays a heel
         m.snap = f.snap;
         float ax[3], ay[3], az[3], bx[3], by[3], bz[3];

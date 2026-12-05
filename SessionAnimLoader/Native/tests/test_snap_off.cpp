@@ -5,6 +5,7 @@
 #include "../src/pelvis.h"
 #include "../src/skeleton.h"
 #include "../../../SessionStudio/model/editor_doc.h"
+#include "../../../SessionStudio/model/ik.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -275,4 +276,253 @@ TEST(snap_back_on_keeps_the_arm_keys) {
     EditorDoc again;
     CHECK(Open(again) && again.OpenClip(text, "g.sanim", err));
     CHECK(again.KeyTimes(arm) == keys && !again.IsHold());
+}
+
+// ---- step 3b: attached / free feet with the snap on
+namespace {
+// the owner's own BS Smith recording (a real skater on a real deck); false on another machine: the test is skipped
+bool OpenOnDeck(EditorDoc& d) {
+    const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
+    auto read = [](const std::string& path, std::string& out) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        out.clear();
+        char buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, n);
+        std::fclose(f);
+        return true;
+    };
+    std::string skel, fig, err;
+    FigureVariant v; v.state = ST_Grind; v.trick = "BS_Smith";
+    if (!read(dir + "_skeleton.json", skel) || !read(dir + "_figures/" + FigureKey(v) + ".json", fig)) return false;
+    if (!d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return false;
+    d.NewClip(v);
+    BoardPose deck;
+    return d.BoardAt(0.f, deck);
+}
+int BoneNamed(const EditorDoc& d, const char* n) { const auto& v = d.skeleton().names; for (int i = 0; i < (int)v.size(); i++) if (v[i] == n) return i; return -1; }
+void DeckUp(const EditorDoc& d, float up[3]) {
+    BoardPose dk;
+    d.BoardAt(0.f, dk);
+    up[0] = up[1] = 0.f; up[2] = 1.f;
+    QRotVec(dk.q, up[0], up[1], up[2]);
+}
+float Height(const EditorDoc& d, const FTr& p) {   // along the deck's up
+    float up[3];
+    DeckUp(d, up);
+    return p.px * up[0] + p.py * up[1] + p.pz * up[2];
+}
+// pull the foot by "lift" cm along the deck's up with the leg IK and key it
+bool Pull(EditorDoc& d, const char* foot, float lift, float t) {
+    const int b = BoneNamed(d, foot);
+    d.SetEditTime(t);
+    std::vector<FTr> cs;
+    d.ComponentPose(t, cs, false);
+    float up[3];
+    DeckUp(d, up);
+    const float target[3] = {cs[b].px + up[0] * lift, cs[b].py + up[1] * lift, cs[b].pz + up[2] * lift};
+    d.IkBegin(b, t);
+    const bool ok = d.IkMoveJoint(b, target, false, true, t);
+    d.IkEnd();
+    if (ok) d.CommitKey(t);
+    return ok;
+}
+}   // namespace
+
+TEST(step3b_lifted_high_the_foot_comes_free_and_back_near_it_attaches) {
+    EditorDoc d;
+    if (!OpenOnDeck(d)) return;
+    const int foot = BoneNamed(d, "AMXX_L_Foot");
+    d.SetEditTime(0.f);
+    CHECK(d.BoardLeg(foot) && !d.FreeSide(0, 0.f) && !d.IsEditable(foot));   // untouched: board handles, as before
+    std::vector<FTr> cs, now;
+    d.ComponentPose(0.f, cs, false);
+    float n[3];
+    DeckUp(d, n);
+    const float up[3] = {cs[foot].px + n[0] * 40.f, cs[foot].py + n[1] * 40.f, cs[foot].pz + n[2] * 40.f};
+    CHECK(d.BoardFootLiftTo(0, up, 0.f));
+    CHECK(d.TakeDetached() && d.FreeSide(0, 0.f) && d.IsEditable(foot) && !d.BoardLeg(foot));
+    d.ComponentPose(0.f, now, false);
+    CHECK(D(now[foot], cs[foot]) < 0.5f);   // coming free moves nothing
+    CHECK(Pull(d, "AMXX_L_Foot", 12.f, 0.f));   // far above: stays free
+    CHECK(d.FreeSide(0, 0.f));
+    std::vector<FTr> high;
+    d.ComponentPose(0.f, high, false);
+    const float rose = Height(d, high[foot]) - Height(d, cs[foot]);
+    CHECK(rose > 5.f);
+    CHECK(Pull(d, "AMXX_L_Foot", 1.f - rose, 0.f));   // back near the deck
+    CHECK(!d.FreeSide(0, 0.f) && d.BoardLeg(foot) && d.FeetAt(0.f).Side(0));
+    std::string err;
+    const std::string text = d.SaveText(err);
+    Clip back;
+    CHECK(!text.empty() && ParseClip(text, "g", back, err) && back.boardFeet.placed[0]);
+}
+
+TEST(step3b_off_the_edge_the_foot_comes_free) {
+    EditorDoc d;
+    if (!OpenOnDeck(d)) return;
+    std::vector<FTr> cs;
+    d.ComponentPose(0.f, cs, false);
+    const int foot = BoneNamed(d, "AMXX_L_Foot");
+    BoardPose dk;
+    d.BoardAt(0.f, dk);
+    float across[3] = {0.f, 1.f, 0.f};
+    QRotVec(dk.q, across[0], across[1], across[2]);
+    const float out[3] = {cs[foot].px + across[0] * 40.f, cs[foot].py + across[1] * 40.f, cs[foot].pz + across[2] * 40.f};
+    CHECK(d.BoardFootTo(0, out, 0.f));
+    CHECK(d.FreeSide(0, 0.f));
+}
+
+TEST(step3b_a_posed_foot_stays_put_when_the_snap_comes_on) {
+    EditorDoc d;
+    if (!OpenOnDeck(d)) return;
+    d.SetFeetSnap(false, 0.f);
+    CHECK(Pull(d, "AMXX_L_Foot", 12.f, 0.f));
+    std::vector<FTr> a, b;
+    d.ComponentPose(0.f, a, false);
+    d.SetFeetSnap(true, 0.f);
+    d.ComponentPose(0.f, b, false);
+    CHECK(LegGap(a, b) < 0.01f && d.FreeSide(0, 0.f) && !d.FreeSide(1, 0.f));
+}
+
+TEST(step3b_attached_state_over_time_and_roll) {
+    EditorDoc d;
+    if (!OpenOnDeck(d)) return;
+    d.SetHold(false, 0.f);
+    d.BoardFootRollBy(0, 30.f, 0.f);
+    CHECK(d.FeetAt(0.f).roll[0] == kFootRollMax);
+    std::vector<FTr> cs;
+    d.ComponentPose(0.8f, cs, false);
+    const int foot = BoneNamed(d, "AMXX_L_Foot");
+    float n[3];
+    DeckUp(d, n);
+    const float up[3] = {cs[foot].px + n[0] * 40.f, cs[foot].py + n[1] * 40.f, cs[foot].pz + n[2] * 40.f};
+    CHECK(d.BoardFootLiftTo(0, up, 0.8f));
+    CHECK(!d.FreeSide(0, 0.f) && d.FreeSide(0, 0.8f));
+    std::string err;
+    const std::string text = d.SaveText(err);
+    Clip back;
+    CHECK(!text.empty() && ParseClip(text, "g", back, err));
+    // (key rotations may differ in their last digit when read and written again)
+    CHECK(ClipToJson(back).substr(ClipToJson(back).find("boardFeet")) == text.substr(text.find("boardFeet")));
+    CHECK(EvalBoardFeet(back, 0.f, false).on[0] == 1.f && !EvalBoardFeet(back, 0.8f, false).Side(0));
+    // a 3a key (no "on", no "roll") reads as attached
+    Clip old;
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"keys":[{"t":0,"knee":5}]}}})", "k", old, err));
+    CHECK(EvalBoardFeet(old, 0.f, false).Side(0) && EvalBoardFeet(old, 0.f, false).roll[0] == 0.f);
+}
+
+TEST(step3b_roll_turns_the_foot_about_its_length) {
+    EditorDoc d;
+    if (!OpenOnDeck(d)) return;
+    std::vector<FTr> a, b;
+    d.ComponentPose(0.f, a, false);
+    PelvisRig r = BuildPelvisRig(d.skeleton().names, d.skeleton().parents.data(), d.BoneCount());
+    b = a;
+    BoardFeet f;
+    f.roll[0] = 8.f;
+    CHECK(ApplyBoardFeet(b.data(), d.BoneCount(), r, f));
+    CHECK(D(a[r.foot[0]], b[r.foot[0]]) < 0.01f && D(a[r.toe[0]], b[r.toe[0]]) < 0.01f);
+    CHECK(std::fabs(QDot(TrQ(a[r.foot[0]]), TrQ(b[r.foot[0]]))) < 0.9999f);
+}
+
+// attaching in the middle of a clip must not snap the foot posed at its start
+TEST(step3b_attaching_mid_clip_leaves_the_start_alone) {
+    EditorDoc d;
+    if (!OpenOnDeck(d)) return;
+    d.SetHold(false, 0.f);
+    d.SetFeetSnap(false, 0.f);
+    const int foot = BoneNamed(d, "AMXX_L_Foot");
+    std::vector<FTr> cs, start, now;
+    d.ComponentPose(0.f, cs, false);
+    CHECK(Pull(d, "AMXX_L_Foot", 12.f, 0.f));
+    d.SetFeetSnap(true, 0.f);
+    d.ComponentPose(0.f, start, false);
+    d.ComponentPose(0.8f, now, false);
+    CHECK(Pull(d, "AMXX_L_Foot", Height(d, cs[foot]) + 1.f - Height(d, now[foot]), 0.8f));
+    CHECK(!d.FreeSide(0, 0.8f) && d.FreeSide(0, 0.f));
+    d.ComponentPose(0.f, now, false);
+    CHECK(D(now[foot], start[foot]) < 0.1f);
+    // half way from free to attached the leg keeps its lengths
+    const PelvisRig r = BuildPelvisRig(d.skeleton().names, d.skeleton().parents.data(), d.BoneCount());
+    BoardPose deck;
+    d.BoardAt(0.f, deck);
+    std::vector<FTr> half = start;
+    BoardFeet f;
+    f.placed[0] = true;
+    f.on[0] = 0.5f;
+    ApplyBoardFeet(half.data(), d.BoneCount(), r, f, &deck);
+    CHECK_NEAR(D(half[r.thigh[0]], half[r.calf[0]]), D(start[r.thigh[0]], start[r.calf[0]]), 0.01);
+    CHECK_NEAR(D(half[r.calf[0]], half[r.foot[0]]), D(start[r.calf[0]], start[r.foot[0]]), 0.01);
+    CHECK_NEAR(D(half[r.foot[0]], half[r.toe[0]]), D(start[r.foot[0]], start[r.toe[0]]), 0.01);
+}
+
+// the owner's clips that hold feet keys are written back with the same board feet
+TEST(feet_keys_of_the_installed_clips_round_trip) {
+    const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((dir + "Grind-*.sanim").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        FILE* in = std::fopen((dir + fd.cFileName).c_str(), "rb");
+        if (!in) continue;
+        std::string text;
+        char buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), in)) > 0;) text.append(buf, n);
+        std::fclose(in);
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+        Clip c;
+        std::string err;
+        if (!ParseClip(text, fd.cFileName, c, err) || !HasFeetKeys(c)) continue;
+        const std::string js = ClipToJson(c);
+        std::printf("feet keys round trip: %s\n", fd.cFileName);
+        CHECK(js.substr(js.find("boardFeet")) == text.substr(text.find("boardFeet")));
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+
+// 2026-12-06 (owner: a re-attached foot came out deformed): attaching gives the game's foot on the deck, turned and
+// slid to where the free foot was, not the free orientation laid onto the deck
+TEST(step3b_a_twisted_free_foot_attaches_as_the_games_foot) {
+    EditorDoc d;
+    if (!OpenOnDeck(d)) return;
+    const int foot = BoneNamed(d, "AMXX_L_Foot"), toe = BoneNamed(d, "AMXX_L_Toe0"), calf = BoneNamed(d, "AMXX_L_Calf");
+    d.SetEditTime(0.f);
+    std::vector<FTr> game, now;
+    d.ComponentPose(0.f, game, false);
+    d.SetFeetSnap(false, 0.f);
+    d.SetPending(foot, QMul(d.Edited(foot, 0.f), QFromRotatorDeg(0, 0, 40)));   // the foot twisted on its ankle
+    d.CommitKey(0.f);
+    d.SetFeetSnap(true, 0.f);
+    CHECK(d.FreeSide(0, 0.f));
+    d.ComponentPose(0.f, now, false);
+    CHECK(d.TryAttach(0, 0.f));
+    CHECK(!d.FreeSide(0, 0.f) && d.BoardLeg(foot));
+    std::vector<FTr> done;
+    d.ComponentPose(0.f, done, false);
+    CHECK(D(done[foot], now[foot]) < 3.5f);
+    // the ankle joint as the game's, whatever turn about the deck's up the attach needed
+    auto rel = [&](const std::vector<FTr>& x) { return QMul(QInv(TrQ(x[calf])), TrQ(x[foot])); };
+    const float fromGame = 2.f * std::acos(std::fmin(1.f, std::fabs(QDot(rel(done), rel(game))))) * 57.29578f;
+    CHECK(fromGame < 20.f + std::fabs(d.FeetAt(0.f).turn[0]));
+    CHECK_NEAR(D(done[foot], done[toe]), D(game[foot], game[toe]), 0.01);
+    for (const Track& tr : d.clip().tracks) CHECK(tr.bone.find("_L_Foot") == std::string::npos);
+}
+
+// 2026-12-06: with the pelvis moved, pulling a free knee started with a jump (the target was read on the shown leg, the
+// turn applied to the leg without the pelvis offset)
+TEST(step3b_free_knee_pulled_where_it_is_does_not_move) {
+    EditorDoc d;
+    if (!OpenOnDeck(d)) return;
+    d.SetFeetSnap(false, 0.f);
+    d.clip().pelvis.push_back(PosKey{0.f, {4.f, 3.f, -9.f}, true});
+    const int knee = BoneNamed(d, "AMXX_L_Calf"), foot = BoneNamed(d, "AMXX_L_Foot");
+    std::vector<FTr> a, b;
+    d.ComponentPose(0.f, a, false);
+    const float target[3] = {a[knee].px, a[knee].py, a[knee].pz};
+    d.IkBegin(knee, 0.f);
+    CHECK(d.IkMoveJoint(knee, target, true, true, 0.f));
+    d.IkEnd();
+    d.ComponentPose(0.f, b, false);
+    CHECK(D(a[knee], b[knee]) < 0.5f && D(a[foot], b[foot]) < 0.5f);
 }

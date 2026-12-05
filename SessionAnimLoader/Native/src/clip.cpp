@@ -273,6 +273,11 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
             if (!OptNum(f, "lift", 0, li, err, fld + ".lift")) return false;
             if (li < -kTipLiftMax || li > kHeelLiftMax) return Fail(err, fld + ".lift: -40 (toes up) to 60 (heel up) degrees expected");
             c.boardFeet.lift[s] = (float)li;
+            double ro;
+            if (!OptNum(f, "roll", 0, ro, err, fld + ".roll")) return false;
+            if (std::fabs(ro) > kFootRollMax) return Fail(err, fld + ".roll: -8 to 8 degrees expected");
+            c.boardFeet.roll[s] = (float)ro;
+            if (!OptBool(f, "on", false, c.boardFeet.placed[s], err, fld + ".on")) return false;
             if (const JValue* sl = f ? f->get("slide") : nullptr) {
                 if (sl->t != JValue::Arr || sl->a.size() != 2) return Fail(err, fld + ".slide: [cm, cm] expected");
                 for (int i = 0; i < 2; i++) {
@@ -301,8 +306,16 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
                 if (interp != "smooth" && interp != "linear" && interp != "step") return Fail(err, field + ".interp: 'smooth', 'linear' or 'step' expected");
                 PosKey a{(float)t->n, {(float)knee, (float)slide[0], (float)slide[1]}, interp == "smooth"};
                 a.step = interp == "step";
+                double roll;
+                bool on = true;
+                if (!OptNum(&key, "roll", 0, roll, err, field + ".roll") || !OptBool(&key, "on", true, on, err, field + ".on")) return false;
+                if (std::fabs(roll) > kFootRollMax) return Fail(err, field + ".roll: -8 to 8 degrees expected");
                 PosKey b = a;
-                b.v[0] = (float)turn; b.v[1] = (float)lift; b.v[2] = 0.f;
+                b.v[0] = (float)turn; b.v[1] = (float)lift; b.v[2] = (float)roll;
+                PosKey o = a;
+                o.v[0] = on ? 1.f : 0.f; o.v[1] = o.v[2] = 0.f;
+                o.smooth = false; o.step = a.step;
+                c.feetC[s].push_back(o);
                 if (!c.feetA[s].empty() && !(a.t > c.feetA[s].back().t)) return Fail(err, field + ".t: t values must be strictly increasing");
                 c.feetA[s].push_back(a);
                 c.feetB[s].push_back(b);
@@ -412,7 +425,7 @@ std::string ClipToJson(const Clip& c) {
         const char* side[2] = {"left", "right"};
         const BoardFeet& b = c.boardFeet;
         for (int s = 0; s < 2; s++) {
-            if (!c.feetA[s].empty() && c.feetB[s].size() == c.feetA[s].size()) {   // keyed side: the keys alone
+            if (!c.feetA[s].empty() && c.feetB[s].size() == c.feetA[s].size() && c.feetC[s].size() == c.feetA[s].size()) {   // keyed side: the keys alone
                 JValue keys = JArr();
                 for (size_t i = 0; i < c.feetA[s].size(); i++) {
                     const PosKey &a = c.feetA[s][i], &r = c.feetB[s][i];
@@ -424,6 +437,8 @@ std::string ClipToJson(const Clip& c) {
                     JPut(key, "slide", std::move(sl));
                     JPut(key, "turn", JNum(r.v[0]));
                     JPut(key, "lift", JNum(r.v[1]));
+                    if (r.v[2] != 0.f) JPut(key, "roll", JNum(r.v[2]));
+                    if (c.feetC[s][i].v[0] < 0.5f) JPut(key, "on", JBool(false));
                     JPut(key, "interp", JStr(a.step ? "step" : a.smooth ? "smooth" : "linear"));
                     keys.a.push_back(std::move(key));
                 }
@@ -442,6 +457,8 @@ std::string ClipToJson(const Clip& c) {
             }
             if (b.turn[s] != 0.f) JPut(f, "turn", JNum(b.turn[s]));
             if (b.lift[s] != 0.f) JPut(f, "lift", JNum(b.lift[s]));
+            if (b.roll[s] != 0.f) JPut(f, "roll", JNum(b.roll[s]));
+            if (b.placed[s]) JPut(f, "on", JBool(true));
             JPut(bf, side[s], std::move(f));
         }
         if (!b.snap) JPut(bf, "snap", JBool(false));   // on by default: written only when off
@@ -636,12 +653,14 @@ BoardFeet EvalBoardFeet(const Clip& c, float t, bool loop) {
     BoardFeet f = c.boardFeet;
     for (int s = 0; s < 2; s++) {
         if (c.feetA[s].empty()) continue;
-        float a[3], b[3];
+        float a[3], b[3], o[3] = {1.f, 0.f, 0.f};
         EvalPelvis(c.feetA[s], t, c.duration, loop, a);
         EvalPelvis(c.feetB[s], t, c.duration, loop, b);
         f.knee[s] = a[0]; f.slide[s][0] = a[1]; f.slide[s][1] = a[2];
-        f.turn[s] = b[0]; f.lift[s] = b[1];
-        f.placed[s] = true;
+        if (c.feetC[s].size() == c.feetA[s].size()) EvalPelvis(c.feetC[s], t, c.duration, loop, o);
+        f.turn[s] = b[0]; f.lift[s] = b[1]; f.roll[s] = b[2];
+        f.on[s] = o[0] < 0.f ? 0.f : o[0] > 1.f ? 1.f : o[0];
+        f.placed[s] = f.on[s] > 1e-3f;
     }
     return f;
 }

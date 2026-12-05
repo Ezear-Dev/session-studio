@@ -69,9 +69,9 @@ struct Clip {
     // the feet on the board (pelvis.h). For the body the clip was written for (a mirrored clip: MirrorBoardFeet).
     BoardFeet boardFeet;
     // 2026-12-05 (boardFeet.left / right "keys", clips not held): a side's settings over time; with keys, they replace
-    // the constant values of that side. [0] = left, [1] = right. feetA: knee, slide Y, slide Z; feetB: turn, lift, -
-    // (two lists with the same times, so that they are read and edited like the pelvis keys)
-    std::vector<PosKey> feetA[2], feetB[2];
+    // the constant values of that side. [0] = left, [1] = right. feetA: knee, slide Y, slide Z; feetB: turn, lift, roll
+    // (lists with the same times, so that they are read and edited like the pelvis keys)
+    std::vector<PosKey> feetA[2], feetB[2], feetC[2];   // feetB[2] = roll; feetC: attached 1 / free 0, -, -
 };
 inline bool HasFeetKeys(const Clip& c) { return !c.feetA[0].empty() || !c.feetA[1].empty(); }
 inline bool HasBoardFeet(const Clip& c) { return c.boardFeet.Any() || HasFeetKeys(c); }
