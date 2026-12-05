@@ -334,7 +334,7 @@ TEST(board_feet_blend_out_of_the_grind_keeps_the_leg_lengths) {
     const std::vector<FTr> base = BentPose();
     const int lt = rig.thigh[0], lk = rig.calf[0], lf = rig.foot[0];
     std::vector<FTr> cs;
-    float worst = 0.f, moved = 0.f, jump = 0.f, prev[3] = {0.f, 0.f, 0.f}, d19 = 0.f, d20 = 0.f, step21 = 0.f;
+    float worst = 0.f, moved = 0.f, jump = 0.f, prev[3] = {0.f, 0.f, 0.f}, d19 = 0.f, d20 = 0.f;
     for (int i = 0; i < 60; i++) {
         gs.grind = i < 20;
         cs = base;
@@ -346,17 +346,180 @@ TEST(board_feet_blend_out_of_the_grind_keeps_the_leg_lengths) {
         if (i == 20) jump = std::sqrt((cs[lf].px - prev[0]) * (cs[lf].px - prev[0]) + (cs[lf].py - prev[1]) * (cs[lf].py - prev[1]) + (cs[lf].pz - prev[2]) * (cs[lf].pz - prev[2]));
         if (i == 19) d19 = D(cs[lf], base[lf]);
         if (i == 20) d20 = D(cs[lf], base[lf]);
-        if (i == 21) step21 = std::sqrt((cs[lf].px - prev[0]) * (cs[lf].px - prev[0]) + (cs[lf].py - prev[1]) * (cs[lf].py - prev[1]) + (cs[lf].pz - prev[2]) * (cs[lf].pz - prev[2]));
         prev[0] = cs[lf].px; prev[1] = cs[lf].py; prev[2] = cs[lf].pz;
     }
     std::printf("board feet blend: foot moved %.2f cm, worst leg bone length change %.4f cm, step at the grind's end %.2f cm\n", moved, worst, jump);
-    CHECK(moved > 2.f);       // the blend is under way (not a still pose)
+    CHECK(moved > 0.5f);      // the blend is under way (not a still pose)
     CHECK(worst < 0.01f);     // thigh and shin keep their lengths at every weight
-    // out of the grind the foot goes back toward the game's at once, as fast as the fade goes on (before: the full values
-    // blended by the weight first pushed it further out)
+    // out of the grind the foot goes back toward the game's at once (before: the full values blended by the weight first
+    // pushed it further out)
     CHECK(d20 < d19);
-    CHECK(jump < 1.3f * step21);
+    CHECK(jump < 1.f);   // the old rule stepped 1.72 cm outward first
     CHECK_NEAR(D(cs[rig.foot[1]], base[rig.foot[1]]), 0.0, 1e-3);   // the other leg is untouched
+}
+
+// 2026-12-05 (owner: the move from the game's feet to ours at the grind's start was not smooth): the snap onto the deck
+// comes in with the layer's blend-in (it was applied in full from the first frame: the sole jumped onto the deck)
+TEST(board_feet_snap_comes_in_with_the_grind_blend_in) {
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const int n = (int)par.size();
+    auto pl = std::make_unique<Player>();
+    pl->SetRig(par.data(), n, RefMirror());
+    pl->SetRefPositions(RefPositions());
+    std::vector<bool> isLeg(n);
+    for (int i = 0; i < n; i++) isLeg[i] = IsLegBone(names[i]);
+    pl->SetLegBones(isLeg);
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    pl->SetPelvisRig(rig);
+    ClipSet set;
+    Clip c;
+    c.file = "g"; c.name = "g"; c.states = ST_Grind; c.duration = 1.f; c.loop = true; c.hold = true; c.blendIn = 0.5f;
+    c.boardFeet.slide[0][0] = 2.f;   // a small slide: the foot is placed, so snapped
+    set.clips.push_back(c);
+    set.generation = 1;
+    const std::vector<FTr> base = BentPose();
+    const int lf = rig.foot[0], lt = rig.toe[0];
+    GameState gs{};
+    gs.grind = true;
+    gs.boardOk = true;
+    gs.board.p[0] = base[lt].px; gs.board.p[1] = base[lt].py;
+    gs.board.p[2] = base[lt].pz - kDeckTopOverFlipper - 1.f;   // the game's ball 1 cm over the deck's surface
+    std::vector<FTr> cs;
+    float first = 0.f, worstStep = 0.f, prev[3] = {base[lf].px, base[lf].py, base[lf].pz};
+    for (int i = 0; i < 90; i++) {
+        cs = base;
+        pl->Apply(cs.data(), n, &set, gs, 1.f / 60.f);
+        pl->PostApply(cs.data(), n);
+        const float st = std::sqrt((cs[lf].px - prev[0]) * (cs[lf].px - prev[0]) + (cs[lf].py - prev[1]) * (cs[lf].py - prev[1]) + (cs[lf].pz - prev[2]) * (cs[lf].pz - prev[2]));
+        if (i == 0) first = st;
+        worstStep = std::fmax(worstStep, st);
+        prev[0] = cs[lf].px; prev[1] = cs[lf].py; prev[2] = cs[lf].pz;
+    }
+    const float gap = cs[lt].pz - gs.board.p[2] - kDeckTopOverFlipper;
+    std::printf("board feet blend-in: first frame %.3f cm, worst step %.3f cm, ball over the deck at full weight %.2f cm\n", first, worstStep, gap);
+    CHECK(first < 0.05f);           // no jump onto the deck on the first frame (before: about 1 cm)
+    CHECK(worstStep < 0.25f);       // a smooth move over the blend-in
+    CHECK_NEAR(gap, 0.0, 0.15);     // then in contact with the deck
+}
+
+// 2026-12-05 (owner: BS Boardslide, quick ollie, BS Feeble on the same rail: between the ollie and the feeble the feet
+// went through the board; any double grind can do it). Grind, then 0.5 s in the air (the body and the board popped 10
+// cm up together, the board pitched 20 deg, or flipping 360 deg about its length), then a grind again. Every frame the
+// ball stays on or over the VISIBLE board (the game's feet are on it), and the feet do not step at the state changes.
+TEST(board_feet_grind_ollie_grind_stays_on_the_board) {
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const int n = (int)par.size();
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    const int lf = rig.foot[0], lt = rig.toe[0], lk = rig.calf[0];
+    // the test pose turned so that the left sole lies flat on a level board: its normal (toward the knee) = Z, its
+    // forward = X (BentPose's leg is horizontal, its sole stands on edge: a tilted deck then turns it over)
+    std::vector<FTr> base = BentPose();
+    {
+        float n0[3] = {1.f, 0.f, 0.f};
+        QRotVec(TrQ(base[lf]), n0[0], n0[1], n0[2]);
+        const float kv[3] = {base[lk].px - base[lf].px, base[lk].py - base[lf].py, base[lk].pz - base[lf].pz};
+        if (n0[0] * kv[0] + n0[1] * kv[1] + n0[2] * kv[2] < 0.f) for (float& x : n0) x = -x;
+        float fw[3] = {base[lt].px - base[lf].px, base[lt].py - base[lf].py, base[lt].pz - base[lf].pz};
+        const float fu = fw[0] * n0[0] + fw[1] * n0[1] + fw[2] * n0[2];
+        for (int k = 0; k < 3; k++) fw[k] -= fu * n0[k];
+        const float fl = std::sqrt(fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2]);
+        for (float& x : fw) x /= fl;
+        const float lat[3] = {n0[1] * fw[2] - n0[2] * fw[1], n0[2] * fw[0] - n0[0] * fw[2], n0[0] * fw[1] - n0[1] * fw[0]};
+        const float m[3][3] = {{fw[0], fw[1], fw[2]}, {lat[0], lat[1], lat[2]}, {n0[0], n0[1], n0[2]}};   // rows: v -> (v.fw, v.lat, v.n0)
+        const float tr = m[0][0] + m[1][1] + m[2][2];
+        Quat q;
+        if (tr > 0.f) { const float s2 = std::sqrt(tr + 1.f) * 2.f; q = Quat{(m[2][1] - m[1][2]) / s2, (m[0][2] - m[2][0]) / s2, (m[1][0] - m[0][1]) / s2, 0.25f * s2}; }
+        else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) { const float s2 = std::sqrt(1.f + m[0][0] - m[1][1] - m[2][2]) * 2.f; q = Quat{0.25f * s2, (m[0][1] + m[1][0]) / s2, (m[0][2] + m[2][0]) / s2, (m[2][1] - m[1][2]) / s2}; }
+        else if (m[1][1] > m[2][2]) { const float s2 = std::sqrt(1.f + m[1][1] - m[0][0] - m[2][2]) * 2.f; q = Quat{(m[0][1] + m[1][0]) / s2, 0.25f * s2, (m[1][2] + m[2][1]) / s2, (m[0][2] - m[2][0]) / s2}; }
+        else { const float s2 = std::sqrt(1.f + m[2][2] - m[0][0] - m[1][1]) * 2.f; q = Quat{(m[0][2] + m[2][0]) / s2, (m[1][2] + m[2][1]) / s2, 0.25f * s2, (m[1][0] - m[0][1]) / s2}; }
+        q = QNorm(q);
+        for (auto& t : base) {
+            float v[3] = {t.px, t.py, t.pz};
+            QRotVec(q, v[0], v[1], v[2]);
+            t.px = v[0]; t.py = v[1]; t.pz = v[2];
+            const Quat r = QNorm(QMul(q, TrQ(t)));
+            t.qx = r.x; t.qy = r.y; t.qz = r.z; t.qw = r.w;
+        }
+        float chk[3] = {1.f, 0.f, 0.f};   // the sole's normal now: +-Z
+        QRotVec(TrQ(base[lf]), chk[0], chk[1], chk[2]);
+        CHECK(std::fabs(chk[2]) > 0.999f);
+    }
+    BoardPose rail;   // the deck on the rail, the game's ball 1 cm over its surface
+    rail.p[0] = base[lt].px; rail.p[1] = base[lt].py; rail.p[2] = base[lt].pz - kDeckTopOverFlipper - 1.f;
+    // a rigid move of the pose and its board: turned by q about c, then raised by up cm
+    auto moved = [&](const std::vector<FTr>& in, const BoardPose& b0, Quat q, float up, std::vector<FTr>& out, BoardPose& b) {
+        const float c[3] = {b0.p[0], b0.p[1], b0.p[2]};
+        out = in;
+        for (auto& t : out) {
+            float v[3] = {t.px - c[0], t.py - c[1], t.pz - c[2]};
+            QRotVec(q, v[0], v[1], v[2]);
+            t.px = c[0] + v[0]; t.py = c[1] + v[1]; t.pz = c[2] + v[2] + up;
+            const Quat r = QNorm(QMul(q, TrQ(t)));
+            t.qx = r.x; t.qy = r.y; t.qz = r.z; t.qw = r.w;
+        }
+        b = b0;
+        b.q = QNorm(QMul(q, b0.q));
+        b.p[2] += up;
+    };
+    auto gapOn = [&](const BoardPose& b, const FTr& t) {
+        float dx[3] = {1.f, 0.f, 0.f}, up[3] = {0.f, 0.f, 1.f};
+        QRotVec(b.q, dx[0], dx[1], dx[2]);
+        QRotVec(b.q, up[0], up[1], up[2]);
+        const float d[3] = {t.px - b.p[0], t.py - b.p[1], t.pz - b.p[2]};
+        const float x = d[0] * dx[0] + d[1] * dx[1] + d[2] * dx[2];
+        return d[0] * up[0] + d[1] * up[1] + d[2] * up[2] - kDeckTopOverFlipper - DeckKick(x);
+    };
+    for (int flip = 0; flip < 2; flip++) {
+        auto pl = std::make_unique<Player>();
+        pl->SetRig(par.data(), n, RefMirror());
+        pl->SetRefPositions(RefPositions());
+        std::vector<bool> isLeg(n);
+        for (int i = 0; i < n; i++) isLeg[i] = IsLegBone(names[i]);
+        pl->SetLegBones(isLeg);
+        pl->SetPelvisRig(rig);
+        ClipSet set;
+        Clip c;
+        c.file = "g"; c.name = "g"; c.states = ST_Grind; c.duration = 1.f; c.loop = true; c.hold = true; c.blendIn = 0.2f;
+        c.boardFeet.slide[0][0] = 4.f; c.boardFeet.turn[0] = 20.f;
+        set.clips.push_back(c);
+        set.generation = 1;
+        float worstAir = 1e9f, worstGrind = 1e9f, worstStep = 0.f, prevOff[3] = {0.f, 0.f, 0.f};
+        for (int i = 0; i < 110; i++) {
+            const bool air = i >= 40 && i < 70;
+            GameState gs{};
+            gs.grind = !air;
+            gs.boardOk = true;
+            std::vector<FTr> game;
+            BoardPose deck;
+            if (!air) { game = base; deck = rail; }
+            else {
+                const float k = (float)(i - 40) / 29.f, h = 10.f * std::sin(3.14159265f * k);   // up and down again
+                const float a = flip ? 6.2831853f * k : 0.349f * std::sin(3.14159265f * k);      // 360 about X, or a 20 deg pitch
+                const Quat q = flip ? Quat{std::sin(0.5f * a), 0.f, 0.f, std::cos(0.5f * a)} : Quat{0.f, std::sin(0.5f * a), 0.f, std::cos(0.5f * a)};
+                moved(base, rail, flip ? QIdent : q, h, game, deck);   // the feet ride the board (a flip: the board turns alone)
+                if (flip) deck.q = QNorm(QMul(q, deck.q));
+            }
+            gs.board = deck;
+            std::vector<FTr> cs = game;
+            pl->Apply(cs.data(), n, &set, gs, 1.f / 60.f);
+            pl->PostApply(cs.data(), n);
+            const float off[3] = {cs[lf].px - game[lf].px, cs[lf].py - game[lf].py, cs[lf].pz - game[lf].pz};   // ours against the game's
+            if (i > 0) {
+                const float d[3] = {off[0] - prevOff[0], off[1] - prevOff[1], off[2] - prevOff[2]};
+                worstStep = std::fmax(worstStep, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+            }
+            for (int k = 0; k < 3; k++) prevOff[k] = off[k];
+            if (air && !flip) worstAir = std::fmin(worstAir, gapOn(deck, cs[lt]));
+            if (!air && i > 5) worstGrind = std::fmin(worstGrind, gapOn(deck, cs[lt]));
+        }
+        std::printf("grind, %s, grind: ball over the visible board, lowest in the air %.2f cm, in the grinds %.2f cm; worst step against the game's foot %.2f cm\n",
+                    flip ? "flip" : "ollie", flip ? 0.f : worstAir, worstGrind, worstStep);
+        if (!flip) CHECK(worstAir > -0.2f);   // never into the board it rides
+        CHECK(worstGrind > -0.2f);
+        CHECK(worstStep < 1.f);               // no jump when the grind ends or starts again
+    }
 }
 
 // v0.32 step 2: slide and turn the foot in the sole's plane; the editor's handles find the values back
@@ -1350,3 +1513,4 @@ TEST(board_feet_follow_the_local_surface) {
     CHECK(checked > 400);
     }
 }
+

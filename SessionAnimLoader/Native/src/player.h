@@ -191,6 +191,8 @@ private:
     BoardPose lastBoard_;
     bool lastBoardOk_ = false;
     float exitFeetW_ = 1.f;       // 2026-12-05: the layers' feet weight on the last grind frame (BlendLayers)
+    float exitBlend_ = 1.f;       // 2026-12-05: the legs' blend weight on the last grind frame (grindEntryW_ then)
+    float grindEntryW_ = 0.f;     // 2026-12-05: the highest feet weight since this grind began (the snap's blend-in)
     FeetProbe probe_;             // 2026-12-05: where the feet ended on the deck (diagnostic, logged by main.cpp)
     FTr postGame_[kMaxBones] = {};
     Quat blendQ_[kMaxBones] = {};      // 2026-12-05: BlendLegsToward's local rotations and offsets

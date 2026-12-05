@@ -484,17 +484,27 @@ local function frame(ctx)
             if cur ~= "" and cur ~= "?" then gname = cur
             elseif rep ~= "" and rep ~= "?" then gname = rep
             else gname = P.grindName or "" end   -- an empty frame inside a grind keeps the last name
-            -- the game still gives the PREVIOUS grind's name for 0.1 to 0.17 s (log of 2026-12-04): wait 0.2 s
-            -- (a grind that comes back within 0.15 s under the same name is the same one: no wait)
+            -- The game still gives the PREVIOUS grind's name for 0.1 to 0.17 s (log of 2026-12-04). 2026-12-05: sent at once
+            -- (owner, chaining BS Smiths: the skater straightened before our clip), the previous grind's clip then played
+            -- 0.1 s at each grind's start (native log 20:50:03, BS_Smith then BS_Boardslide: the knee 44-53 deg against the
+            -- game's 15-22, a visible jolt). Now: a name other than the last grind's is fresh, sent at once; the last
+            -- grind's own name may be stale, held back up to 0.15 s and sent as soon as it changes. (A grind that comes
+            -- back within 0.15 s under the same name is the same one: no wait.) Probe of 2026-12-05 (24 grinds): the game
+            -- updates the name 0.101 to 0.102 s after the grind starts (3 times 0.118 to 0.135), a repeated grind keeps it;
+            -- the skater's _targetGrindDef / _currentGrindDef are not readable from Lua (no earlier signal there).
+            local now = os.clock()
             if not P.grindAt then
-                local back = P.grindEnd and os.clock() - P.grindEnd < 0.15 and gname == P.grindLast
-                P.grindAt = back and -1 or os.clock()
+                P.grindAt, P.grindHold = now, P.grindLast or ""
+                P.grindOk = P.grindEnd ~= nil and now - P.grindEnd < 0.15 and gname == P.grindLast
             end
-            if os.clock() - P.grindAt < 0.2 then gname = "" end
-            if gname ~= "" then P.grindLast = gname end
+            if not P.grindOk and gname ~= "" and (gname ~= P.grindHold or now - P.grindAt >= 0.15) then P.grindOk = true end
+            if not P.grindOk then gname = "" end
         else
-            if P.grindAt then P.grindEnd = os.clock() end
-            P.grindSeen, P.grindAt = nil, nil
+            if P.grindAt then
+                P.grindEnd = os.clock()
+                if P.grindName and P.grindName ~= "" then P.grindLast = P.grindName end
+            end
+            P.grindSeen, P.grindAt, P.grindOk = nil, nil, nil
         end
         if gname ~= P.grindName then
             P.grindName = gname

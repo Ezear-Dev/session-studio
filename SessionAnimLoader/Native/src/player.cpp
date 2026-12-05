@@ -60,6 +60,12 @@ void Player::DrawTrick(const ClipSet& set, const GameState& gs) {
     strncpy_s(draw_.file, pickFile_, _TRUNCATE);
 }
 
+// 2026-12-05: out of a grind the feet follow the visible deck while its up is within 45 deg of the skater's (BlendLayers)
+constexpr float kDeckUprightCos = 0.7071f;
+// ... and turns toward it at most this fast (an ollie or the next grind's tilt: a few deg per frame; the end of a flip,
+// back from where the feet stopped following it: no jump)
+constexpr float kDeckTurnDegPerS = 720.f;
+
 void Player::SetRig(const int* parent, int n, MirrorMap map) {
     if (n < 0) n = 0;
     if (n > kMaxBones) n = kMaxBones;
@@ -395,7 +401,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
         postReady_ = (!set || set->legPostPass) && (wrote || antiT_ > 0.f) && (remote || master_ > 0.f);
         return ret;
     };
-    if (nLayers_ == 0 || mw <= 0.f) { lastBoardOk_ = false; exitFeetW_ = 1.f; return armPost(0); }   // no layer: no grind deck kept
+    if (nLayers_ == 0 || mw <= 0.f) { lastBoardOk_ = false; exitFeetW_ = exitBlend_ = 1.f; grindEntryW_ = 0.f; return armPost(0); }   // no layer: no grind deck kept
 
     // blending, from the oldest layer to the newest
     std::memset(dirty_, 0, sizeof(bool) * n_);
@@ -447,31 +453,49 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             }
         }
     }
-    // v0.32: boardFeet are applied by the post pass; here they are only remembered. In the grind: the layers' values
-    // weighted, snapped in full (the sole stays on the deck at any weight). 2026-12-05 out of the grind (a blend-out,
-    // e.g. a flip trick out of it): full values (mean of the layers) on the grind's last deck (see lastBoard_), the
-    // placed legs blended with the game's by the weight. (Blending in the grind too unglued the tips in game, owner.)
-    // 2026-12-05 (review): when the grind ends before the layers are at full weight (exitFeetW_ < 1), the values out of
-    // it are the mean times that weight and the blend weight is measured from it, so the first frame out of the grind
-    // places the feet as the last one in it did (no jump). At full weight this is the rule above.
-    if (!anyKnee) { lastBoardOk_ = false; exitFeetW_ = 1.f; }
+    // v0.32: boardFeet are applied by the post pass; here they are only remembered (values and the legs' blend weight).
+    // History, 2026-12-05 (owner, in game): snapping in full at any weight made the sole jump onto the deck when a grind
+    // began; blending by the live layer weight inside a grind unglued the tips (the game renames grinds mid-grind and the
+    // clip's layer fades); a deck frozen at the grind's end was needed for a flip out of a grind, but held the feet at
+    // the rail during an ollie to the next grind.
+    // 2026-12-05 (owner: BS Boardslide, quick ollie, BS Feeble on one rail: the feet went through the board between the
+    // ollie and the feeble). In the air the feet were snapped onto the deck frozen at the grind's end, at the rail, while
+    // the board popped up under them; and the values (the mean) and the weight changed rule again when the next grind
+    // began. Now: the values are the layers' weighted sum everywhere (no change of rule at a state change); the legs'
+    // blend weight rises with the blend-in in a grind and never drops there (grindEntryW_), out of it it follows the
+    // layers' fade from where the grind left it, and a new grind starts again from there (no jump either way). The deck:
+    // the visible one while it is the right way up (its up within kDeckUprightCos of the skater's: an ollie, a pop, the
+    // next grind's tilt; turned toward it at most kDeckTurnDegPerS), else not turned, moved where the board is (a flip out
+    // of a grind: the board turns about its length under the feet, they do not turn with it).
+    if (!anyKnee) { lastBoardOk_ = false; exitFeetW_ = exitBlend_ = 1.f; grindEntryW_ = 0.f; }
     auto keepFeet = [&]() {
         const float wNow = feetW > 1.f ? 1.f : feetW;
-        if (gs.grind) exitFeetW_ = wNow > 1e-4f ? wNow : 1.f;
-        if (!gs.grind && feetW > 1e-4f) {   // out of the grind: the mean of the layers (times exitFeetW_)
-            const float inv = exitFeetW_ / feetW;
-            for (int s = 0; s < 2; s++) {
-                feet.knee[s] *= inv; feet.turn[s] *= inv; feet.lift[s] *= inv;
-                feet.slide[s][0] *= inv; feet.slide[s][1] *= inv;
-            }
+        if (gs.grind) {
+            if (wNow > grindEntryW_) grindEntryW_ = wNow;
+            exitFeetW_ = wNow > 1e-4f ? wNow : 1.f;
+            exitBlend_ = grindEntryW_;
+            postFeetW_ = grindEntryW_;
+        } else {
+            const float wOut = wNow / exitFeetW_;
+            postFeetW_ = (wOut > 1.f ? 1.f : wOut) * exitBlend_;
+            grindEntryW_ = postFeetW_;   // the next grind starts from here
         }
         postFeet_ = feet;
-        const float wOut = wNow / exitFeetW_;
-        postFeetW_ = !gs.grind ? (wOut > 1.f ? 1.f : wOut) : 1.f;   // in the grind: values kept weighted, no blend
-        if (gs.grind && gs.boardOk) { lastBoard_ = gs.board; lastBoardOk_ = true; }
-        const bool useLast = lastBoardOk_ && (!gs.grind || !gs.boardOk);
-        postBoardOk_ = useLast || gs.boardOk;
-        postBoard_ = useLast ? lastBoard_ : gs.board;
+        float up[3] = {0.f, 0.f, 1.f};
+        QRotVec(gs.board.q, up[0], up[1], up[2]);
+        // the deck the feet are placed on (lastBoard_): where the visible board is; turned toward it, at most
+        // kDeckTurnDegPerS, while it is the right way up (the mesh's up is its Z, board.h), else not turned
+        if (gs.boardOk && !lastBoardOk_) { lastBoard_ = gs.board; lastBoardOk_ = true; }
+        else if (gs.boardOk) {
+            for (int k = 0; k < 3; k++) lastBoard_.p[k] = gs.board.p[k];
+            if (gs.grind || up[2] > kDeckUprightCos) {
+                const float d = std::fabs(QDot(lastBoard_.q, gs.board.q));
+                const float ang = 2.f * std::acos(d > 1.f ? 1.f : d) * 57.29578f, step = kDeckTurnDegPerS * (dt > 0.f ? dt : 0.f);
+                lastBoard_.q = ang <= step || dt <= 0.f ? gs.board.q : QSlerp(lastBoard_.q, gs.board.q, step / ang);
+            }
+        }
+        postBoardOk_ = lastBoardOk_;
+        postBoard_ = lastBoard_;
         feetReady_ = true;
     };
     if (!any && !anyPel && anyKnee) {   // only boardFeet
@@ -651,7 +675,7 @@ int Player::ApplyRemote(FTr* cs, int n, const ClipSet* set, const NetFrame& f, f
         L.legFixed = Clamp01(r.legW);
     }
     ToLocal(cs, parent_, n_, game_, localP_);
-    if (nLayers_ == 0) { postReady_ = feetReady_ = false; lastBoardOk_ = false; exitFeetW_ = 1.f; return 0; }
+    if (nLayers_ == 0) { postReady_ = feetReady_ = false; lastBoardOk_ = false; exitFeetW_ = exitBlend_ = 1.f; grindEntryW_ = 0.f; return 0; }
     GameState gs{};
     gs.manualRatio = 0.5f;
     return BlendLayers(cs, set, gs, dt, false, true);
