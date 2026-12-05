@@ -275,3 +275,53 @@ int CheckBodyMain(const char* glbPath, const char* clipsDir) {
     std::printf("skinning: %.2f ms per frame\n", ms);
     return 0;
 }
+
+// 2026-12-05 (owner: the tips stood a little over the deck in game): the tip point is set kTipSoleRise under the heel
+// and ball's level so that the shoe's front end touches the deck the ball's sole touches. Measured on the character
+// model when it lies next to the editor (skipped without it): front end's underside - ball's, along the sole normal.
+#include "../src/pelvis.h"
+TEST(shoe_front_end_drop_matches_the_body_model) {
+    std::string bytes, err;
+    {
+        FILE* f = fopen("C:/Users/Ezear/Documents/My Workspace/Session_mods/SessionStudio/dist/body.glb", "rb");
+        if (!f) return;
+        char buf[65536]; size_t k;
+        while ((k = fread(buf, 1, sizeof(buf), f)) > 0) bytes.append(buf, k);
+        fclose(f);
+    }
+    BodyModel m;
+    CHECK(LoadBodyModel(bytes, m, err));
+    for (int side = 0; side < 2; side++) {
+        int jf = -1, jt = -1, jc = -1;
+        for (int j = 0; j < (int)m.joints.size(); j++) {
+            if (m.joints[j] == (side ? "AMXX_R_Foot" : "AMXX_L_Foot")) jf = j;
+            if (m.joints[j] == (side ? "AMXX_R_Toe0" : "AMXX_L_Toe0")) jt = j;
+            if (m.joints[j] == (side ? "AMXX_R_Calf" : "AMXX_L_Calf")) jc = j;
+        }
+        CHECK(jf >= 0 && jt >= 0 && jc >= 0);
+        if (jf < 0 || jt < 0 || jc < 0) return;
+        const FTr &F = m.bind[jf], &T = m.bind[jt], &C = m.bind[jc];
+        float sN[3] = {1, 0, 0};
+        QRotVec(TrQ(F), sN[0], sN[1], sN[2]);
+        if (sN[0] * (C.px - F.px) + sN[1] * (C.py - F.py) + sN[2] * (C.pz - F.pz) < 0.f) for (float& x : sN) x = -x;
+        const float h0 = (F.px - T.px) * sN[0] + (F.py - T.py) * sN[1] + (F.pz - T.pz) * sN[2];
+        float fw[3] = {T.px - (F.px - sN[0] * h0), T.py - (F.py - sN[1] * h0), T.pz - (F.pz - sN[2] * h0)};
+        const float lf = std::sqrt(fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2]);
+        for (float& x : fw) x /= lf;
+        float ball = 1e9f, front = 1e9f, aMax = -1e9f;
+        for (const BodyVertex& v : m.verts) {
+            float w = 0.f;
+            for (int q = 0; q < 4; q++) if (v.joint[q] == jf || v.joint[q] == jt) w += v.weight[q];
+            if (w < 0.5f) continue;
+            const float d[3] = {v.pos[0] - T.px, v.pos[1] - T.py, v.pos[2] - T.pz};
+            const float a = d[0] * fw[0] + d[1] * fw[1] + d[2] * fw[2], h = d[0] * sN[0] + d[1] * sN[1] + d[2] * sN[2];
+            if (h > 6.f) continue;
+            aMax = std::fmax(aMax, a);
+            if (std::fabs(a) < 1.f) ball = std::fmin(ball, h);
+            if (a >= 9.f) front = std::fmin(front, h);
+        }
+        std::printf("shoe %c: ball's underside %+.2f, front end's %+.2f cm from the toe bone, front end %.1f cm ahead\n", side ? 'R' : 'L', ball, front, aMax);
+        CHECK_NEAR(front - ball, kTipSoleRise, 0.05);
+        CHECK_NEAR(aMax, 9.4, 0.15);   // kShoeTipAhead
+    }
+}

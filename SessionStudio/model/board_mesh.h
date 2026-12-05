@@ -22,16 +22,20 @@ BoardRig BuildBoardRig(const SkeletonFile& s);
 constexpr uint32_t kBoardGrip = 0xFF2E2B2Au, kBoardUnder = 0xFF3C64C8u, kBoardWood = 0xFF78A0C8u;
 constexpr uint32_t kBoardMetal = 0xFFB4ACA8u, kBoardWheel = 0xFFD2E6F0u, kBoardNose = 0xFFE6E6E6u;
 
-// deck geometry in deck bone space (cm)
+// the Flipper over the deck bone, see BuildRealBoardMesh below
+constexpr float kFlipperAboveDeckBone = 1.7f;
+// deck geometry in deck bone space (cm): the skeleton's board bones (figures without the recorded board)
 constexpr float kDeckTop = 4.0f, kDeckThick = 1.2f, kDeckHalfWidth = 10.25f, kDeckHalfLength = 39.75f;
 constexpr float kWheelRadius = 2.7f;
 
 // the board for pose cs. positionsRecorded: the figure holds the board bone positions (EditorDoc::OriginPos of the
-// deck bone). false (nothing drawn) when the deck bone is absent or not finite.
-bool BuildBoardMesh(const BoardRig& r, const std::vector<FTr>& cs, bool positionsRecorded, Mesh& out);
+// deck bone). false (nothing drawn) when the deck bone is absent or not finite. deckTop: the grip over the deck bone
+// (kDeckTop; for the recorded board see BuildRealBoardMesh).
+bool BuildBoardMesh(const BoardRig& r, const std::vector<FTr>& cs, bool positionsRecorded, Mesh& out, float deckTop = kDeckTop);
 
 // 2026-11-27: the game's visible board as recorded (BoardPose = its "Flipper" component). Trucks and wheels are rigid:
 // they were not measured. While riding, the Flipper sits at 7.0 cm and the skeleton's deck bone at 5.3 (probe of
 // 2026-11-27), so the dimensions above are lowered by 1.7 cm: derived from those two numbers, wheels at -0.1 cm.
-constexpr float kFlipperAboveDeckBone = 1.7f;
+// 2026-12-05: its grip is the surface the feet snap to (board.h, kDeckTopOverFlipper: measured on the game's recorded
+// feet, then set in game), so the Studio shows the shoes on the deck as the game does; it was 2.3 (an estimate).
 bool BuildRealBoardMesh(const BoardPose& board, int deckBone, Mesh& out);

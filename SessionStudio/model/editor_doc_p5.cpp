@@ -48,7 +48,39 @@ bool EditorDoc::BoardFootTo(int side, const float target[3], float t) {
     feetOverride_ = nullptr;
     float sl[2];
     BoardPose deck;
-    FootSlideToward(cs.data(), rig_, side, target, sl, (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr);
+    const BoardPose* dk = (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr;
+    FootSlideToward(cs.data(), rig_, side, target, sl, dk);
+    // 2026-12-05: the snap lays the sole on the deck's surface (a roll about the middle of the sole), which moves the
+    // ankle off the plain slide when the game's sole is tilted against the deck: the slide is corrected on the ankle as
+    // it really lands (up to 3 passes, each kept only if it gets nearer), so the foot follows the gizmo without creeping
+    if (dk) {
+        const int fb = rig_.foot[side];
+        auto miss = [&](const float s2[2], float e[3]) {
+            clip_.boardFeet.slide[side][0] = s2[0];
+            clip_.boardFeet.slide[side][1] = s2[1];
+            std::vector<FTr> now;
+            ComponentPose(t, now, false);
+            if ((int)now.size() <= fb) { e[0] = e[1] = e[2] = 0.f; return 0.f; }
+            for (int k = 0; k < 3; k++) e[k] = target[k] - (&now[fb].px)[k];
+            float up[3] = {0.f, 0.f, 1.f};   // in the deck's plane: the height is the snap's, not the slide's
+            QRotVec(dk->q, up[0], up[1], up[2]);
+            const float eu = e[0] * up[0] + e[1] * up[1] + e[2] * up[2];
+            for (int k = 0; k < 3; k++) e[k] -= eu * up[k];
+            return std::sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+        };
+        float e[3];
+        float err = miss(sl, e);
+        for (int it = 0; it < 3 && err > 0.05f; it++) {
+            const float aim[3] = {cs[fb].px + e[0], cs[fb].py + e[1], cs[fb].pz + e[2]};
+            float d[2], s2[2], e2[3];
+            FootSlideToward(cs.data(), rig_, side, aim, d, dk);
+            for (int k = 0; k < 2; k++) s2[k] = std::clamp(sl[k] + d[k], -kFootSlideMax, kFootSlideMax);
+            const float err2 = miss(s2, e2);
+            if (err2 >= err - 1e-3f) break;
+            sl[0] = s2[0]; sl[1] = s2[1]; err = err2;
+            for (int k = 0; k < 3; k++) e[k] = e2[k];
+        }
+    }
     clip_.boardFeet.slide[side][0] = Tenth(sl[0]);
     clip_.boardFeet.slide[side][1] = Tenth(sl[1]);
     return true;

@@ -402,6 +402,8 @@ bool ClipHasNoEffect(const Clip& c) {
         for (auto& k : tr.keys) if (std::fabs(k.q.w) < minW) return false;
     }
     for (auto& p : c.pelvis) if (std::fabs(p.v[0]) > 0.1f || std::fabs(p.v[1]) > 0.1f || std::fabs(p.v[2]) > 0.1f) return false;
+    // 2026-12-05 (owner: a grind clip with only its feet moved was saved as "changes nothing!"): boardFeet count too
+    if (HasBoardFeet(c)) return false;
     return true;
 }
 

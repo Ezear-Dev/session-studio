@@ -409,7 +409,7 @@ void EditorDoc::ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool r
         BoardPose deck;   // v0.32 (same code as the player): the recorded deck, as the game's in game
         const BoardFeet& f = feetOverride_ ? *feetOverride_ : clip_.boardFeet;
         const bool hasDeck = f.snap && BoardAt(t, deck);   // "Feet snap the board" off: no deck
-        ApplyBoardFeet(out.data(), n, rig_, f, hasDeck ? &deck : nullptr);
+        ApplyBoardFeet(out.data(), n, rig_, f, hasDeck ? &deck : nullptr);   // 2026-12-05: the same rule as the game
     }
 }
 

@@ -131,6 +131,12 @@ std::string g_trickBase;                      // last trick given by ASN_SetTric
 BoardPose g_boardNext;
 bool g_boardNextOk = false;
 std::string g_boardWhy;                       // last reason the board was refused (logged when it changes)
+double g_grindAt = 0.0;                       // 2026-12-05: when the grind name last changed
+bool g_feetLogged = true;                     // 2026-12-05: the feet probe of this grind is written (diagnostic)
+// 2026-12-05 (review): the probe is written by the post pass (hook thread) and logged here (Lua thread): asked with
+// g_feetReq, copied by the hook into g_feetBuf, then g_feetReady (as g_capReq / g_capReady)
+volatile LONG g_feetReq = 0, g_feetReady = 0;
+FeetProbe g_feetBuf;
 std::string g_grindName;                      // 2026-11-25: grind in progress given by ASN_SetGrind ("" = unknown)
 uint32_t g_grindHash = 0;
 int g_trickStance = 0;
@@ -350,6 +356,10 @@ void PostPose(TArr* arr, FTr* data, int n) {
     if (arr->data != data || arr->num != n || n != g_player->RigBones()) return;
     DiagStage(2, data);
     if (g_player->PostApply(data, n) > 0) InterlockedIncrement(&g_post);
+    if (g_feetReq && !g_feetReady) {   // the feet diagnostic asked by nSetState: a frame that placed a foot
+        const FeetProbe p = g_player->LastFeet();
+        if (p.on[0] || p.on[1]) { g_feetBuf = p; InterlockedExchange(&g_feetReady, 1); }
+    }
     DiagStage(3, data);
 }
 void SafePost(TArr* arr, FTr* data, int n) {
@@ -746,7 +756,13 @@ int nSetGrind(const Lua& lua) {
     std::string name;
     ArgStr(lua, name);
     if (name == "None") name.clear();
-    if (name != g_grindName) Log("grind: %s", name.empty() ? "(unknown name)" : name.c_str());
+    if (name != g_grindName) {
+        Log("grind: %s", name.empty() ? "(unknown name)" : name.c_str());
+        g_grindAt = Now();
+        g_feetLogged = false;
+        InterlockedExchange(&g_feetReq, 0);
+        InterlockedExchange(&g_feetReady, 0);
+    }
     g_grindName = name;
     g_grindHash = name.empty() ? 0u : TrickHash(name);
     lua.set_integer(1);
@@ -856,6 +872,23 @@ int nSetState(const Lua& lua) {
         static double s_boardAt = -100.0, s_offAt = -100.0;
         static LandingWindow s_land;
         const double now = Now();
+        // 2026-12-05 (owner: on BS Crooked the right tip went through the deck, on some grinds only): 0.6 s into each
+        // named grind, where our feet ended on the deck (x along it, + nose; y across; gap over the deck model's top;
+        // k = share of the slide kept). Written once per grind.
+        if (!g_feetLogged && !g_grindName.empty() && now - g_grindAt > 0.6 && g_player) {
+            if (!g_feetReq) InterlockedExchange(&g_feetReq, 1);
+            else if (g_feetReady) {
+                g_feetLogged = true;
+                const FeetProbe p = g_feetBuf;
+                InterlockedExchange(&g_feetReq, 0);
+                InterlockedExchange(&g_feetReady, 0);
+                for (int s = 0; s < 2; s++)
+                    if (p.on[s])
+                        Log("feet: %s %s: heel x %+.1f gap %+.1f, ball x %+.1f gap %+.1f, tip x %+.1f y %+.1f gap %+.1f, slide kept %.2f",
+                            g_grindName.c_str(), s == 0 ? "L" : "R", p.heelX[s], p.heelGap[s], p.ballX[s], p.ballGap[s], p.tipX[s],
+                            p.tipY[s], p.tipGap[s], p.k[s]);
+            }
+        }
         if (onBoard && !s_prevBoard) s_boardAt = now;   // stepping back on the board raises IsLanding too: not a landing
         if (!onBoard && s_prevBoard && !gs.kickflip) s_offAt = now;   // 2026-11-25: stepping off the board
         s_prevBoard = onBoard;

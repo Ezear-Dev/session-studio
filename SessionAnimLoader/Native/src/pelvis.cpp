@@ -53,30 +53,87 @@ constexpr float kShoeTipAhead = 9.4f;
 // 2026-12-05 (owner: the heel did not go far enough across): a flat foot is held on the deck by the middle of its sole,
 // 7 cm behind the ball (heel to ball: about 13 cm in the BS Smith recording), so the toes may hang over the edge
 constexpr float kFlatFootHold = 7.f;
-// the deck's top over the Flipper (the editor's board: deck top 4.0 cm over the deck bone, the Flipper 1.7 cm over it) and
-// the gap the snapped sole keeps over it: 1.6 cm, the game's own on the flat part (BS Smith, left foot, every point)
-constexpr float kDeckTopOverBoard = 4.0f - 1.7f;
-constexpr float kSnapGap = 1.6f;
+// the deck's surface over the Flipper: board.h (kDeckTopOverFlipper, DeckKick). 2026-12-05 (owner: "Feet snap the
+// board" is a contact, no vertical offset): the snapped sole touches it; the toe cap: kTipSoleRise (pelvis.h). Before: 1.6
+// cm over a deck top set 1.7 cm too low, then the game's own ball height clamped to 0..0.3 cm over it (the soles went
+// about 1.5 cm into the deck in game, BS Smith).
+// 2026-12-05 (owner: the contact point must not move while the heel rises): the shoe's tip, the ONE point the sole
+// stands on when the heel is up. A point of the toe bone (out, in its frame): kShoeTipAhead past it, along the foot's
+// forward flat on "up" (the deck's up, or the foot's X toward the knee). Taken once per placement, after the slide and
+// turn; the snap, the deck outline, the heel lift and the probe all use this same point. False without a toe bone.
+bool ShoeTipAnchor(const FTr* cs, const PelvisRig& r, int s, const float up[3], float out[3]) {
+    if (r.toe[s] < 0) return false;
+    const FTr &F = cs[r.foot[s]], &T = cs[r.toe[s]];
+    float fw[3] = {T.px - F.px, T.py - F.py, T.pz - F.pz};
+    const float fu = Dot3(fw, up);
+    for (int k = 0; k < 3; k++) fw[k] -= fu * up[k];
+    const float l = Len3(fw);
+    if (l < 1.f) return false;
+    for (int k = 0; k < 3; k++) out[k] = fw[k] / l * kShoeTipAhead;
+    QRotVec(QInv(TrQ(T)), out[0], out[1], out[2]);
+    return true;
+}
+// the anchor (ShoeTipAnchor) where it is now
+void AnchorAt(const FTr* cs, const PelvisRig& r, int s, const float anchor[3], float out[3]) {
+    const FTr& T = cs[r.toe[s]];
+    float p[3] = {anchor[0], anchor[1], anchor[2]};
+    QRotVec(TrQ(T), p[0], p[1], p[2]);
+    out[0] = T.px + p[0]; out[1] = T.py + p[1]; out[2] = T.pz + p[2];
+}
+// the normal of a shoe's sole: the foot's X (F), turned toward its knee (K, the calf)
+void SoleNormal(const FTr& F, const FTr& K, float sN[3]) {
+    Axis(TrQ(F), 0, sN);
+    const float k[3] = {K.px - F.px, K.py - F.py, K.pz - F.pz};
+    if (Dot3(sN, k) < 0.f) for (int i = 0; i < 3; i++) sN[i] = -sN[i];
+}
+// the "up" of foot s for the anchor and the lift: the deck's up, or its sole's normal
+void FootUp(const FTr* cs, const PelvisRig& r, int s, const BoardPose* board, float up[3]) {
+    if (board) { Axis(board->q, 2, up); return; }
+    SoleNormal(cs[r.foot[s]], cs[r.calf[s]], up);
+}
+// 2026-12-05 (owner: in the Studio the back foot slid off the tail kept the tail's lean): the middle of a foot's sole,
+// kFlatFootHold behind the ball along the sole itself (F the foot, T its toe, K its calf). Taken along the ankle -> ball
+// line flattened on the deck instead, a foot leaning 18 deg on the tail put it 1.5 cm toward the middle (the ankle is
+// not over the sole there), so the slope of its spot was read too small (14 deg instead of 18).
+void SoleMid(const FTr& F, const FTr& T, const FTr& K, float m[3]) {
+    float sN[3];
+    SoleNormal(F, K, sN);
+    const float h = (F.px - T.px) * sN[0] + (F.py - T.py) * sN[1] + (F.pz - T.pz) * sN[2];
+    const float fw[3] = {T.px - (F.px - sN[0] * h), T.py - (F.py - sN[1] * h), T.pz - (F.pz - sN[2] * h)};
+    const float l = Len3(fw);
+    for (int i = 0; i < 3; i++) m[i] = (&T.px)[i] - (l > 1e-3f ? fw[i] / l * kFlatFootHold : 0.f);
+}
 // heel (+) or tip (-) lift of foot s, after its slide and turn; Fn = the ankle, moved with it. Up = the deck's up, or
-// the foot's X turned toward its knee. Heel: the foot pivots on the ball (the toe bone's origin) and the toe bone keeps
-// its orientation, so the toes stay flat. Tip: the foot and toes pivot on the heel (under the ankle, at the ball's level).
-void LiftFoot(FTr* cs, int n, const PelvisRig& r, int s, float lift, const BoardPose* board, float Fn[3]) {
-    const FTr &F = cs[r.foot[s]], &T = cs[r.toe[s]], &K = cs[r.calf[s]];
+// the sole's normal. Heel: the toes and foot turn about the shoe's tip (anchor: ShoeTipAnchor, it does not move; null:
+// kShoeTipAhead past the ball), then the foot alone about the ball (see below). Tip: the foot and toes pivot on the heel
+// (under the ankle, at the ball's level).
+// how far the toes tilt with a heel lift (turning about the shoe's tip), the rest bends the foot at the ball: the whole
+// lift up to kToeCapTilt (the toe cap's own front curve: the shoe rolls onto it at once), then a quarter of the lift if
+// that is more
+constexpr float kToeLiftShare = 0.25f, kToeCapTilt = 7.f;
+void LiftFoot(FTr* cs, int n, const PelvisRig& r, int s, float lift, const BoardPose* board, float Fn[3], const float* anchor = nullptr) {
+    const FTr &F = cs[r.foot[s]], &T = cs[r.toe[s]];
     const float A[3] = {F.px, F.py, F.pz}, B[3] = {T.px, T.py, T.pz};
     float up[3];
-    if (board) Axis(board->q, 2, up);
-    else {
-        Axis(TrQ(F), 0, up);
-        const float k[3] = {K.px - A[0], K.py - A[1], K.pz - A[2]};
-        if (Dot3(up, k) < 0.f) for (float& x : up) x = -x;
-    }
+    FootUp(cs, r, s, board, up);
     float fwd[3] = {B[0] - A[0], B[1] - A[1], B[2] - A[2]};
     const float fu = Dot3(fwd, up);
     for (int k = 0; k < 3; k++) fwd[k] -= fu * up[k];
     const float lf = Len3(fwd);
     if (lf < 1e-3f) return;
     for (float& x : fwd) x /= lf;
-    const float L[3] = {up[1] * fwd[2] - up[2] * fwd[1], up[2] * fwd[0] - up[0] * fwd[2], up[0] * fwd[1] - up[1] * fwd[0]};
+    float L[3] = {up[1] * fwd[2] - up[2] * fwd[1], up[2] * fwd[0] - up[0] * fwd[2], up[0] * fwd[1] - up[1] * fwd[0]};
+    if (board) {   // 2026-12-05: about the shoe's own side axis (sole normal x forward), set on the local surface by the
+        // snap: the heel rises square to the nose / tail's slope, and the sideways tilt stays (the pivot is unchanged)
+        // with the ankle -> ball vector itself, not the forward flat on the deck: on a kick the sole is tilted against the
+        // deck's up, and that flat forward put the axis up to 12 deg off the sole (the shoe rolled sideways as the heel rose)
+        float sN[3];
+        FootUp(cs, r, s, nullptr, sN);
+        const float v[3] = {B[0] - A[0], B[1] - A[1], B[2] - A[2]};
+        const float c[3] = {sN[1] * v[2] - sN[2] * v[1], sN[2] * v[0] - sN[0] * v[2], sN[0] * v[1] - sN[1] * v[0]};
+        const float lc = Len3(c);
+        if (lc > 0.2f * Len3(v)) for (int k = 0; k < 3; k++) L[k] = c[k] / lc;
+    }
     // + about up x fwd: the toes go down, i.e. the heel up
     auto turnAbout = [&](const float P[3], float deg, bool toes) {   // the foot (and its toes) about P
         const Quat q = AxisAngle(L, deg);
@@ -89,14 +146,21 @@ void LiftFoot(FTr* cs, int n, const PelvisRig& r, int s, float lift, const Board
         }
     };
     if (lift > 0.f) {
-        // 2026-12-05 (owner: the tip did not really stay on the deck): the toe bone sits at the sole under the ball, and
-        // the shoe goes on past it. The pivot is the shoe's tip: the toes rise half the lift about it (they bend), then
-        // the foot the rest about the ball. The tip stays where the game had it.
+        // the toes and foot turn kToeLiftShare of the lift about the shoe's tip (the anchor: it does not move), then the
+        // foot alone the rest about the ball (the toe bone's origin). 2026-12-05, owner, in turn: with half the shoe stood on
+        // its front end (a wedge of air under the toe cap); with none (the toes kept flat) it bent at the ball, the
+        // metatarsals on the deck and the toes looking raised ("the pivot is too far from the tip"). A quarter: at 30 deg
+        // the toe cap tilts 7.5 deg, about its own front curve (body.glb: 0.29 cm at 6 cm to 0.70 at 9.4 past the toe
+        // bone, 7 deg), so the shoe stands on its last 3 cm or so. 2026-12-05 (owner: right for a 41 deg lift, the pivot
+        // still wrong on the other foot, lifted 13 deg: a quarter, 3.25 deg, bent it at the ball again): the toes take the
+        // whole lift up to kToeCapTilt, so a shoe rolls onto its toe cap's front as soon as its heel leaves the deck.
+        const float toeTilt = std::fmax(kToeLiftShare * lift, std::fmin(lift, kToeCapTilt));
         float T[3];
-        for (int k = 0; k < 3; k++) T[k] = B[k] + fwd[k] * kShoeTipAhead;
-        turnAbout(T, 0.5f * lift, true);
+        if (anchor) AnchorAt(cs, r, s, anchor, T);
+        else for (int k = 0; k < 3; k++) T[k] = B[k] + fwd[k] * kShoeTipAhead;
+        turnAbout(T, toeTilt, true);
         const float B2[3] = {cs[r.toe[s]].px, cs[r.toe[s]].py, cs[r.toe[s]].pz};
-        turnAbout(B2, 0.5f * lift, false);
+        turnAbout(B2, lift - toeTilt, false);
     } else {   // toes up: the whole shoe about the heel, under the ankle at the sole's level
         const float h = Dot3(A, up) - Dot3(B, up);
         float H[3];
@@ -106,45 +170,52 @@ void LiftFoot(FTr* cs, int n, const PelvisRig& r, int s, float lift, const Board
     Fn[0] = cs[r.foot[s]].px; Fn[1] = cs[r.foot[s]].py; Fn[2] = cs[r.foot[s]].pz;
 }
 // 2026-12-05 (owner: the sole no longer followed the nose / tail, and the tip must too): "Feet snap the board". The
-// heel (under the ankle), the ball (the toe bone) and the tip (kShoeTipAhead past it) are set kSnapGap over the deck's
+// heel (under the ankle), the ball (the toe bone) and the tip (kShoeTipAhead past it) are set onto (in contact with) the deck's
 // surface, nose and tail kick included: the shoe rises with the heel's spot, pitches about the heel for the ball, and the
 // toes bend about the ball for the tip. (Before, each point kept the game's own gap: on BS Smith the game's right tip
-// was 1.3 cm inside the tail, and it stayed so.) Fn = the ankle, moved with it.
-void ConformFoot(FTr* cs, int n, const PelvisRig& r, int s, const BoardPose& b, const float A0[3], const float B0[3], float Fn[3]) {
+// was 1.3 cm inside the tail, and it stayed so.) anchor: the tip (ShoeTipAnchor, in the toe's frame); mid0: the middle
+// of the sole before this move (SoleMid), the slope there is the one the foot lies on; Fn = the ankle, moved with it;
+// heelOut: the heel point used, in the foot's frame.
+void ConformFoot(FTr* cs, int n, const PelvisRig& r, int s, const BoardPose& b, const float anchor[3], const float mid0[3],
+                 float Fn[3], float heelOut[3], bool flatOnDeck) {
     if (r.toe[s] < 0) return;
     float dx[3], dy[3], up[3];
     Axis(b.q, 0, dx); Axis(b.q, 1, dy); Axis(b.q, 2, up);
-    // the shoe's heel and tip, as points of its bones (taken before the roll below)
+    // the shoe's heel and tip, as points of its bones (taken before the roll below). 2026-12-05: on the sole's own plane
+    // (its normal: the foot's X toward the knee), no longer flat on the deck: the game's sole is not parallel to the
+    // Flipper's up in grinds (foot X . board up 0.95 to 1.0), so these must be points of the sole
+    float sole[3];
+    FootUp(cs, r, s, nullptr, sole);
     const FTr& F = cs[r.foot[s]];
     const float A[3] = {F.px, F.py, F.pz}, B[3] = {cs[r.toe[s]].px, cs[r.toe[s]].py, cs[r.toe[s]].pz};
-    const float h = (A[0] - B[0]) * up[0] + (A[1] - B[1]) * up[1] + (A[2] - B[2]) * up[2];
+    const float h = (A[0] - B[0]) * sole[0] + (A[1] - B[1]) * sole[1] + (A[2] - B[2]) * sole[2];
     float H[3], fwd[3];
-    for (int k = 0; k < 3; k++) { H[k] = A[k] - up[k] * h; fwd[k] = B[k] - H[k]; }
-    const float fu = Dot3(fwd, up);
-    for (int k = 0; k < 3; k++) fwd[k] -= fu * up[k];
+    for (int k = 0; k < 3; k++) { H[k] = A[k] - sole[k] * h; fwd[k] = B[k] - H[k]; }
+    const float fu = Dot3(fwd, sole);
+    for (int k = 0; k < 3; k++) fwd[k] -= fu * sole[k];
     const float lHB = Len3(fwd);
     if (lHB < 1.f) return;
     for (int k = 0; k < 3; k++) fwd[k] /= lHB;
-    float tipL[3] = {fwd[0] * kShoeTipAhead, fwd[1] * kShoeTipAhead, fwd[2] * kShoeTipAhead};   // the tip, in the toe's frame
-    QRotVec(QInv(TrQ(cs[r.toe[s]])), tipL[0], tipL[1], tipL[2]);
+    const float* tipL = anchor;   // the tip, in the toe's frame (the placement's one anchor)
     float heelL[3] = {H[0] - A[0], H[1] - A[1], H[2] - A[2]};   // the heel, in the foot's frame
     QRotVec(QInv(TrQ(F)), heelL[0], heelL[1], heelL[2]);
-    // 0) 2026-12-05 (owner: the foot did not tilt with the nose / tail): the shoe turns with the deck's surface, about the
-    // deck's Y (the kick's own axis), by the change of slope between the game's spot (the middle of its sole) and the new
-    // one. Feet across the deck (most grinds) need this roll: heel and ball are then at the same spot along the deck, so
-    // the pitch below sees no slope.
-    {
-        auto midOf = [&](const float A[3], const float B[3], float m[3]) {
-            float fw[3] = {B[0] - A[0], B[1] - A[1], B[2] - A[2]};
-            const float fu = Dot3(fw, up);
-            for (int k = 0; k < 3; k++) fw[k] -= fu * up[k];
-            const float l = Len3(fw);
-            for (int k = 0; k < 3; k++) m[k] = B[k] - (l > 1e-3f ? fw[k] / l * kFlatFootHold : 0.f);
-        };
-        const float A1[3] = {cs[r.foot[s]].px, cs[r.foot[s]].py, cs[r.foot[s]].pz}, B1[3] = {cs[r.toe[s]].px, cs[r.toe[s]].py, cs[r.toe[s]].pz};
-        float m0[3], m1[3];
-        midOf(A0, B0, m0);
-        midOf(A1, B1, m1);
+    // 0) the sideways tilt (SoleTilt, pelvis.h).
+    // FlatOnDeck (offline comparison only), 2026-12-05 (owner, twice: the shoe did not follow the nose / tail enough). It is set
+    // ABSOLUTELY to the deck's local surface at the middle of the sole: the shoe turns about its own forward until its
+    // sole normal (the foot's X, toward the knee) lies in the plane of that forward and the surface's normal there
+    // (up - DeckKickSlope(x) dx: the grip the Studio draws). Before, only the change of slope since the game's spot was
+    // applied, so the game's own tilt against the Flipper (foot X . board up 0.95 to 1.0 in grinds) stayed: up to 47 deg
+    // sideways in the offline test. The pitch along the shoe is then set by the heights below (heel, ball, tip).
+    // Kept (the player and the editor, 2026-12-05, owner: keep the foot's orientation the clip gives): only the change of
+    // slope since the game's spot (mid0) is applied, below. (The BS Smith soles that went through the deck in game came
+    // from the deck's height, 1.7 cm too low before board.h's kDeckTopOverFlipper, not from the tilt.)
+    if (!flatOnDeck) {
+        // the shoe turns with the deck's surface, about the deck's Y (the kick's own axis), by the change of slope between
+        // the game's spot (the middle of its sole) and the new one (the rule committed in 93f951a)
+        // mid0: the game's spot (SoleMid of the pose before this move); the new one: SoleMid of the foot now
+        const float* m0 = mid0;
+        float m1[3];
+        SoleMid(cs[r.foot[s]], cs[r.toe[s]], cs[r.calf[s]], m1);
         const float x0 = (m0[0] - b.p[0]) * dx[0] + (m0[1] - b.p[1]) * dx[1] + (m0[2] - b.p[2]) * dx[2];
         const float x1 = (m1[0] - b.p[0]) * dx[0] + (m1[1] - b.p[1]) * dx[1] + (m1[2] - b.p[2]) * dx[2];
         const float d = (std::atan(DeckKickSlope(x1)) - std::atan(DeckKickSlope(x0))) * 57.29578f;
@@ -158,11 +229,44 @@ void ConformFoot(FTr* cs, int n, const PelvisRig& r, int s, const BoardPose& b, 
                 SetQ(cs[i], QNorm(QMul(q, TrQ(cs[i]))));
             }
         }
+    } else {
+        float sN[3];
+        SoleNormal(F, cs[r.calf[s]], sN);
+        float f[3] = {cs[r.toe[s]].px - F.px, cs[r.toe[s]].py - F.py, cs[r.toe[s]].pz - F.pz};   // the shoe's forward
+        const float fs = Dot3(f, sN);
+        for (int k = 0; k < 3; k++) f[k] -= fs * sN[k];
+        const float lf = Len3(f);
+        if (lf > 1e-3f) {
+            for (float& x : f) x /= lf;
+            float m[3];   // the middle of the sole
+            for (int k = 0; k < 3; k++) m[k] = (&cs[r.toe[s]].px)[k] - f[k] * kFlatFootHold;
+            const float xm = (m[0] - b.p[0]) * dx[0] + (m[1] - b.p[1]) * dx[1] + (m[2] - b.p[2]) * dx[2];
+            const float sl = DeckKickSlope(xm);
+            float nn[3] = {up[0] - sl * dx[0], up[1] - sl * dx[1], up[2] - sl * dx[2]};
+            const float nf = Dot3(nn, f);
+            for (int k = 0; k < 3; k++) nn[k] -= nf * f[k];   // seen along the shoe's forward
+            const float ln = Len3(nn);
+            if (ln > 1e-3f) {
+                for (float& x : nn) x /= ln;
+                const float c[3] = {sN[1] * nn[2] - sN[2] * nn[1], sN[2] * nn[0] - sN[0] * nn[2], sN[0] * nn[1] - sN[1] * nn[0]};
+                const float d = std::atan2(Dot3(c, f), Dot3(sN, nn)) * 57.29578f;
+                if (std::fabs(d) > 1e-3f) {
+                    const Quat q = AxisAngle(f, d);
+                    for (int i = 0; i < n; i++) {
+                        if (r.footSide[i] != s) continue;
+                        float p[3] = {cs[i].px - m[0], cs[i].py - m[1], cs[i].pz - m[2]};
+                        QRotVec(q, p[0], p[1], p[2]);
+                        cs[i].px = m[0] + p[0]; cs[i].py = m[1] + p[1]; cs[i].pz = m[2] + p[2];
+                        SetQ(cs[i], QNorm(QMul(q, TrQ(cs[i]))));
+                    }
+                }
+            }
+        }
     }
-    auto gap = [&](const float p[3]) {   // over the deck's surface (its top: kDeckTopOverBoard over the Flipper, + kick)
+    auto gap = [&](const float p[3]) {   // over the deck's surface (its top: kDeckTopOverFlipper over the Flipper, + kick)
         const float x = (p[0] - b.p[0]) * dx[0] + (p[1] - b.p[1]) * dx[1] + (p[2] - b.p[2]) * dx[2];
         const float z = (p[0] - b.p[0]) * up[0] + (p[1] - b.p[1]) * up[1] + (p[2] - b.p[2]) * up[2];
-        return z - kDeckTopOverBoard - DeckKick(x);
+        return z - kDeckTopOverFlipper - DeckKick(x);
     };
     {   // after the roll: the heel where the foot took it, the forward flat on the deck again
         float p[3] = {heelL[0], heelL[1], heelL[2]};
@@ -173,7 +277,21 @@ void ConformFoot(FTr* cs, int n, const PelvisRig& r, int s, const BoardPose& b, 
         const float l2 = Len3(fwd);
         if (l2 > 1e-3f) for (int k = 0; k < 3; k++) fwd[k] /= l2;
     }
-    const float L[3] = {up[1] * fwd[2] - up[2] * fwd[1], up[2] * fwd[0] - up[0] * fwd[2], up[0] * fwd[1] - up[1] * fwd[0]};
+    // 2026-12-05: the pitch (and the toes' bend) turn about the shoe's own side axis (its sole normal x its forward), so
+    // they keep the sideways tilt set above (about the deck's plane they undid part of it on a kick)
+    float L[3] = {up[1] * fwd[2] - up[2] * fwd[1], up[2] * fwd[0] - up[0] * fwd[2], up[0] * fwd[1] - up[1] * fwd[0]};
+    {
+        float sN[3];
+        SoleNormal(F, cs[r.calf[s]], sN);
+        // Kept (the sole keeps its own sideways tilt, so it is not flat on the deck): the heel -> ball vector on the sole
+        // itself, else the pitch changed that tilt (up to 4 deg in the offline test). FlatOnDeck: the forward flat on the
+        // deck, measured slightly better there (0.49 deg against 0.73)
+        float v[3] = {fwd[0], fwd[1], fwd[2]};
+        if (!flatOnDeck) for (int k = 0; k < 3; k++) v[k] = (&cs[r.toe[s]].px)[k] - H[k];
+        const float c[3] = {sN[1] * v[2] - sN[2] * v[1], sN[2] * v[0] - sN[0] * v[2], sN[0] * v[1] - sN[1] * v[0]};
+        const float lc = Len3(c);
+        if (lc > 0.2f * Len3(v)) for (int k = 0; k < 3; k++) L[k] = c[k] / lc;
+    }
     auto turnAbout = [&](const float P[3], float deg, bool toesOnly) {   // + about L: the toes go down
         const Quat q = AxisAngle(L, deg);
         for (int i = 0; i < n; i++) {
@@ -190,27 +308,46 @@ void ConformFoot(FTr* cs, int n, const PelvisRig& r, int s, const BoardPose& b, 
         out[0] = cs[bone].px + p[0]; out[1] = cs[bone].py + p[1]; out[2] = cs[bone].pz + p[2];
     };
     // 1) the whole shoe up or down: the heel onto the deck
-    const float dH = kSnapGap - gap(H);
+    const float dH = -gap(H);
     for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px += up[0] * dH; cs[i].py += up[1] * dH; cs[i].pz += up[2] * dH; }
-    // 2) pitched about the heel: the ball onto the deck (twice: the ball's spot along the deck moves a little as it turns)
-    for (int it = 0; it < 2; it++) {
+    // 2) pitched about the heel: the ball onto the deck (a few steps: its spot along a kick moves a little as it turns)
+    for (int it = 0; it < 4; it++) {
         float Hn[3], Bn[3];
         at(r.foot[s], heelL, Hn);
         for (int k = 0; k < 3; k++) Bn[k] = (&cs[r.toe[s]].px)[k];
-        const float e = kSnapGap - gap(Bn);
+        const float e = -gap(Bn);
         if (std::fabs(e) < 1e-3f) break;
-        turnAbout(Hn, -std::atan2(e, lHB) * 57.29578f, false);
+        const float v[3] = {L[1] * (Bn[2] - Hn[2]) - L[2] * (Bn[1] - Hn[1]),
+                            L[2] * (Bn[0] - Hn[0]) - L[0] * (Bn[2] - Hn[2]),
+                            L[0] * (Bn[1] - Hn[1]) - L[1] * (Bn[0] - Hn[0])};
+        const float x = (Bn[0] - b.p[0]) * dx[0] + (Bn[1] - b.p[1]) * dx[1] + (Bn[2] - b.p[2]) * dx[2];
+        const float dg = Dot3(v, up) - DeckKickSlope(x) * Dot3(v, dx);
+        if (std::fabs(dg) < 1e-3f) break;
+        float rad = e / dg;
+        if (rad > 0.5f) rad = 0.5f;
+        if (rad < -0.5f) rad = -0.5f;
+        turnAbout(Hn, rad * 57.29578f, false);
     }
-    // 3) the toes bent about the ball: the tip onto the deck (twice, as above)
-    for (int it = 0; it < 2; it++) {
+    // 3) the toes bent about the ball: the tip kTipSoleRise under the deck's surface (the toe cap's curve; steps as above)
+    for (int it = 0; it < 4; it++) {
         float Tn[3];
         at(r.toe[s], tipL, Tn);
-        const float e = kSnapGap - gap(Tn);
+        const float e = -kTipSoleRise - gap(Tn);
         if (std::fabs(e) < 1e-3f) break;
         const float Bn[3] = {cs[r.toe[s]].px, cs[r.toe[s]].py, cs[r.toe[s]].pz};
-        turnAbout(Bn, -std::atan2(e, kShoeTipAhead) * 57.29578f, true);
+        const float v[3] = {L[1] * (Tn[2] - Bn[2]) - L[2] * (Tn[1] - Bn[1]),
+                            L[2] * (Tn[0] - Bn[0]) - L[0] * (Tn[2] - Bn[2]),
+                            L[0] * (Tn[1] - Bn[1]) - L[1] * (Tn[0] - Bn[0])};
+        const float x = (Tn[0] - b.p[0]) * dx[0] + (Tn[1] - b.p[1]) * dx[1] + (Tn[2] - b.p[2]) * dx[2];
+        const float dg = Dot3(v, up) - DeckKickSlope(x) * Dot3(v, dx);
+        if (std::fabs(dg) < 1e-3f) break;
+        float rad = e / dg;
+        if (rad > 0.5f) rad = 0.5f;
+        if (rad < -0.5f) rad = -0.5f;
+        turnAbout(Bn, rad * 57.29578f, true);
     }
     Fn[0] = cs[r.foot[s]].px; Fn[1] = cs[r.foot[s]].py; Fn[2] = cs[r.foot[s]].pz;
+    for (int k = 0; k < 3; k++) heelOut[k] = heelL[k];
 }
 // keeps the slid ankle Fn on the deck (from0 = the game's ankle: never pushed further in than where the game had it)
 // 2026-12-05 (owner: on BS Smith the lifted heel's tip could be pulled right off the board): with the heel lifted the
@@ -218,7 +355,10 @@ void ConformFoot(FTr* cs, int n, const PelvisRig& r, int s, const BoardPose& b, 
 // ends), never further out than the game's own tip (T0). The whole foot moves; Fn = the ankle, moved with it.
 // 2026-12-05 (owner: too little room across the deck): the point of the shoe "ahead" cm past the toe bone (0 = the ball,
 // kShoeTipAhead = the tip) is kept inside the deck's outline, up to its very edge.
-void KeepShoePointOnDeck(FTr* cs, int n, const PelvisRig& r, int s, const BoardPose& b, const float F0[3], const float T0[3], float ahead, float Fn[3]) {
+// 2026-12-05: anchor (a point of the toe bone, in its frame; may be null): that very point is the one kept inside, and
+// point0 (may be null) the same point on the game's pose (else "ahead" past T0). True if the foot moved.
+bool KeepShoePointOnDeck(FTr* cs, int n, const PelvisRig& r, int s, const BoardPose& b, const float F0[3], const float T0[3], float ahead, float Fn[3],
+                         const float* anchor = nullptr, const float* point0 = nullptr) {
     float dx[3], dy[3], up[3];
     Axis(b.q, 0, dx); Axis(b.q, 1, dy); Axis(b.q, 2, up);
     const FTr &F = cs[r.foot[s]], &T = cs[r.toe[s]];
@@ -226,9 +366,10 @@ void KeepShoePointOnDeck(FTr* cs, int n, const PelvisRig& r, int s, const BoardP
     const float fu = Dot3(fw, up);
     for (int k = 0; k < 3; k++) fw[k] -= fu * up[k];
     const float l = Len3(fw);
-    if (l < 1e-3f) return;
+    if (l < 1e-3f) return false;
     float tip[3];
-    for (int k = 0; k < 3; k++) tip[k] = (&T.px)[k] + fw[k] / l * ahead;
+    if (anchor) AnchorAt(cs, r, s, anchor, tip);
+    else for (int k = 0; k < 3; k++) tip[k] = (&T.px)[k] + fw[k] / l * ahead;
     auto inDeck = [&](const float p[3], float& x, float& y) {
         x = (p[0] - b.p[0]) * dx[0] + (p[1] - b.p[1]) * dx[1] + (p[2] - b.p[2]) * dx[2];
         y = (p[0] - b.p[0]) * dy[0] + (p[1] - b.p[1]) * dy[1] + (p[2] - b.p[2]) * dy[2];
@@ -245,7 +386,7 @@ void KeepShoePointOnDeck(FTr* cs, int n, const PelvisRig& r, int s, const BoardP
     for (int k = 0; k < 3; k++) g0[k] -= gu * up[k];
     const float gl = Len3(g0);
     float tip0[3];
-    for (int k = 0; k < 3; k++) tip0[k] = T0[k] + (gl > 1e-3f ? g0[k] / gl * ahead : 0.f);
+    for (int k = 0; k < 3; k++) tip0[k] = point0 ? point0[k] : T0[k] + (gl > 1e-3f ? g0[k] / gl * ahead : 0.f);
     float x, y, x0, y0;
     inDeck(tip, x, y);
     inDeck(tip0, x0, y0);
@@ -254,11 +395,12 @@ void KeepShoePointOnDeck(FTr* cs, int n, const PelvisRig& r, int s, const BoardP
     const float cx = x < -limX ? -limX : x > limX ? limX : x;
     const float limY = std::fmax(halfWidth(cx), std::fabs(y0));
     const float cy = y < -limY ? -limY : y > limY ? limY : y;
-    if (std::fabs(cx - x) < 1e-3f && std::fabs(cy - y) < 1e-3f) return;
+    if (std::fabs(cx - x) < 1e-3f && std::fabs(cy - y) < 1e-3f) return false;
     float sh[3];
     for (int k = 0; k < 3; k++) sh[k] = dx[k] * (cx - x) + dy[k] * (cy - y);
     for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px += sh[0]; cs[i].py += sh[1]; cs[i].pz += sh[2]; }
     for (int k = 0; k < 3; k++) Fn[k] += sh[k];
+    return true;
 }
 
 void KeepOnDeck(const BoardPose& b, const float from0[3], float Fn[3]) {
@@ -431,7 +573,8 @@ bool ApplyPelvisOffset(FTr* cs, int n, const PelvisRig& r, const float offIn[3])
     return true;
 }
 
-bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, const BoardPose* board) {
+bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, const BoardPose* board, FeetProbe* probe, SoleTilt tilt) {
+    const bool flat = tilt == SoleTilt::FlatOnDeck;
     if (!cs || !r.Ok() || (int)r.footSide.size() != n) return false;
     bool done = false;
     std::vector<FTr> keep;   // the foot and its toes as the game had them (each try starts again from them)
@@ -452,7 +595,14 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
         TurnAxis(qf, board, ax);
         const Quat qt = AxisAngle(ax, turn);
         // the whole placement for a share k of the slide; Fn = where the ankle ends
+        float tipL[3] = {}, heelL[3] = {}, kUsed = 1.f;
+        bool shoe = false;
+        float mid0[3];   // the middle of the game's sole (the slope there is the one the game's foot lies on)
+        if (r.toe[s] >= 0) SoleMid(keep[r.foot[s]], keep[r.toe[s]], keep[r.calf[s]], mid0);
+        else for (int k = 0; k < 3; k++) mid0[k] = F0[k];
         auto place = [&](float k, float Fn[3]) {
+            kUsed = k;
+            shoe = false;
             for (int i = 0; i < n; i++) if (r.footSide[i] == s) cs[i] = keep[i];
             float v[3];
             SlideVector(qf, board, sl0 * k, sl1 * k, v);
@@ -465,10 +615,41 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
                 cs[i].px = Fn[0] + p[0]; cs[i].py = Fn[1] + p[1]; cs[i].pz = Fn[2] + p[2];
                 SetQ(cs[i], QNorm(QMul(qt, TrQ(cs[i]))));
             }
-            if (board && r.toe[s] >= 0) KeepShoePointOnDeck(cs, n, r, s, *board, F0, T0, -kFlatFootHold, Fn);   // the middle of the sole stays on the deck
-            if (board && r.toe[s] >= 0) ConformFoot(cs, n, r, s, *board, F0, T0, Fn);   // snapped onto the deck's surface
-            if (std::fabs(lift) >= 1e-3f) LiftFoot(cs, n, r, s, lift, board, Fn);
-            if (board && lift > 1e-3f && r.toe[s] >= 0) KeepShoePointOnDeck(cs, n, r, s, *board, F0, T0, kShoeTipAhead, Fn);   // heel up: the tip too
+            if (board && r.toe[s] >= 0) {   // the middle of the sole stays on the deck (2026-12-05, review: SoleMid, the
+                float m[3], mL[3];          // point the snap's roll uses, no longer the ankle -> ball line flat on the deck)
+                SoleMid(cs[r.foot[s]], cs[r.toe[s]], cs[r.calf[s]], m);
+                const FTr& T = cs[r.toe[s]];
+                for (int c = 0; c < 3; c++) mL[c] = m[c] - (&T.px)[c];
+                QRotVec(QInv(TrQ(T)), mL[0], mL[1], mL[2]);
+                KeepShoePointOnDeck(cs, n, r, s, *board, F0, T0, -kFlatFootHold, Fn, mL, mid0);
+            }
+            // 2026-12-05 (owner: the contact point must stay exactly where it is while the heel rises): ONE anchor, the
+            // shoe's tip, taken here (after the slide and turn) and used by the snap, the outline and the heel lift
+            float up[3];
+            FootUp(cs, r, s, nullptr, up);   // 2026-12-05: on the sole's own plane (a point of the shoe's sole)
+            const bool anchored = ShoeTipAnchor(cs, r, s, up, tipL);
+            if (board && anchored) { ConformFoot(cs, n, r, s, *board, tipL, mid0, Fn, heelL, flat); shoe = true; }   // snapped onto the deck's surface
+            if (board && anchored && lift > 1e-3f) {
+                // heel up: the anchor kept inside the deck's outline BEFORE the lift (the lift no longer moves it); moved
+                // there in the deck's plane, it is snapped again at its new spot (the roll: the change of slope since the
+                // pose just before that move). 2026-12-05: up to 3 passes, the snap's roll and pitch on a kick move the
+                // anchor a little again (0.4 cm past the deck's end on the nose in the offline test with one pass); each
+                // pass measures from the pose before its own move (they all used the first one: the roll could add up)
+                for (int pass = 0; pass < 3; pass++) {
+                    float mid1[3];
+                    SoleMid(cs[r.foot[s]], cs[r.toe[s]], cs[r.calf[s]], mid1);
+                    if (!KeepShoePointOnDeck(cs, n, r, s, *board, F0, T0, kShoeTipAhead, Fn, tipL)) break;
+                    ConformFoot(cs, n, r, s, *board, tipL, mid1, Fn, heelL, flat);
+                }
+            }
+            if (std::fabs(lift) >= 1e-3f) LiftFoot(cs, n, r, s, lift, board, Fn, anchored ? tipL : nullptr);
+            if (board && anchored && lift > 1e-3f) {   // heel up: the whole shoe TipHeelUpDrop lower along the deck's up (pelvis.h),
+                float bu[3];                            // so the tip goes down where it stands (heel and ball are off the deck)
+                Axis(board->q, 2, bu);
+                const float d = TipHeelUpDrop(lift);
+                for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px -= bu[0] * d; cs[i].py -= bu[1] * d; cs[i].pz -= bu[2] * d; }
+                for (int c = 0; c < 3; c++) Fn[c] -= bu[c] * d;
+            }
         };
         // 2026-12-05 (owner: the sole left the deck near the nose): a slide the leg cannot reach is shortened until it can
         // (else the leg solve below lifts the foot off the deck toward the hip)
@@ -489,6 +670,24 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
         }
         SolveLeg(cs, n, r, s, F0, Fn);
         done = true;
+        if (probe && board && shoe) {
+            float dx[3], dy[3], up[3];
+            Axis(board->q, 0, dx); Axis(board->q, 1, dy); Axis(board->q, 2, up);
+            auto deck = [&](int bone, const float loc[3], float& x, float& y, float& g) {
+                float p[3] = {loc[0], loc[1], loc[2]};
+                QRotVec(TrQ(cs[bone]), p[0], p[1], p[2]);
+                const float d[3] = {cs[bone].px + p[0] - board->p[0], cs[bone].py + p[1] - board->p[1], cs[bone].pz + p[2] - board->p[2]};
+                x = Dot3(d, dx); y = Dot3(d, dy);
+                g = Dot3(d, up) - kDeckTopOverFlipper - DeckKick(x);
+            };
+            const float zero[3] = {0.f, 0.f, 0.f};
+            float y;
+            probe->on[s] = true;
+            probe->k[s] = kUsed;
+            deck(r.foot[s], heelL, probe->heelX[s], y, probe->heelGap[s]);
+            deck(r.toe[s], zero, probe->ballX[s], y, probe->ballGap[s]);
+            deck(r.toe[s], tipL, probe->tipX[s], probe->tipY[s], probe->tipGap[s]);
+        }
     }
     return ApplyKneeOut(cs, r, f.knee) || done;
 }

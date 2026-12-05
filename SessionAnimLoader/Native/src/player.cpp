@@ -77,6 +77,7 @@ void Player::SetRig(const int* parent, int n, MirrorMap map) {
     haveRef_ = false;
     rig_ = PelvisRig{};
     postReady_ = feetReady_ = false;
+    lastBoardOk_ = false;
     legW_ = 1.f;
     havePop_ = false;
     trickDone_ = false;
@@ -394,7 +395,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
         postReady_ = (!set || set->legPostPass) && (wrote || antiT_ > 0.f) && (remote || master_ > 0.f);
         return ret;
     };
-    if (nLayers_ == 0 || mw <= 0.f) return armPost(0);
+    if (nLayers_ == 0 || mw <= 0.f) { lastBoardOk_ = false; exitFeetW_ = 1.f; return armPost(0); }   // no layer: no grind deck kept
 
     // blending, from the oldest layer to the newest
     std::memset(dirty_, 0, sizeof(bool) * n_);
@@ -405,7 +406,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
     float hip[3] = {0.f, 1.f, 0.f};
     const bool haveHip = rig_.Ok() && HipAxis(cs, rig_, hip);
     BoardFeet feet;   // v0.32: boardFeet of the layers, weighted, on the skater's own legs
-    float snapW = -1.f;
+    float snapW = -1.f, feetW = 0.f;
     bool anyKnee = false;
     for (int i = 0; i < nLayers_; i++) {
         Layer& L = layers_[i];
@@ -421,6 +422,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
         if (L.feet.Any() && rig_.Ok()) {   // a mirrored clip: its left leg is our right one (measured on this pose)
             const BoardFeet f = L.mirrored ? MirrorBoardFeet(cs, rig_, L.feet) : L.feet;
             if (lw > snapW) { snapW = lw; feet.snap = f.snap; }   // the strongest layer says whether the feet snap
+            feetW += lw;
             for (int s = 0; s < 2; s++) {
                 feet.knee[s] += f.knee[s] * lw;
                 feet.turn[s] += f.turn[s] * lw;
@@ -445,9 +447,36 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             }
         }
     }
-    if (!any && !anyPel && anyKnee) {   // v0.32: only boardFeet (the post pass applies them)
+    // v0.32: boardFeet are applied by the post pass; here they are only remembered. In the grind: the layers' values
+    // weighted, snapped in full (the sole stays on the deck at any weight). 2026-12-05 out of the grind (a blend-out,
+    // e.g. a flip trick out of it): full values (mean of the layers) on the grind's last deck (see lastBoard_), the
+    // placed legs blended with the game's by the weight. (Blending in the grind too unglued the tips in game, owner.)
+    // 2026-12-05 (review): when the grind ends before the layers are at full weight (exitFeetW_ < 1), the values out of
+    // it are the mean times that weight and the blend weight is measured from it, so the first frame out of the grind
+    // places the feet as the last one in it did (no jump). At full weight this is the rule above.
+    if (!anyKnee) { lastBoardOk_ = false; exitFeetW_ = 1.f; }
+    auto keepFeet = [&]() {
+        const float wNow = feetW > 1.f ? 1.f : feetW;
+        if (gs.grind) exitFeetW_ = wNow > 1e-4f ? wNow : 1.f;
+        if (!gs.grind && feetW > 1e-4f) {   // out of the grind: the mean of the layers (times exitFeetW_)
+            const float inv = exitFeetW_ / feetW;
+            for (int s = 0; s < 2; s++) {
+                feet.knee[s] *= inv; feet.turn[s] *= inv; feet.lift[s] *= inv;
+                feet.slide[s][0] *= inv; feet.slide[s][1] *= inv;
+            }
+        }
+        postFeet_ = feet;
+        const float wOut = wNow / exitFeetW_;
+        postFeetW_ = !gs.grind ? (wOut > 1.f ? 1.f : wOut) : 1.f;   // in the grind: values kept weighted, no blend
+        if (gs.grind && gs.boardOk) { lastBoard_ = gs.board; lastBoardOk_ = true; }
+        const bool useLast = lastBoardOk_ && (!gs.grind || !gs.boardOk);
+        postBoardOk_ = useLast || gs.boardOk;
+        postBoard_ = useLast ? lastBoard_ : gs.board;
+        feetReady_ = true;
+    };
+    if (!any && !anyPel && anyKnee) {   // only boardFeet
         armPost(0);
-        if (remote || master_ > 0.f) { postFeet_ = feet; postBoardOk_ = gs.boardOk; postBoard_ = gs.board; feetReady_ = true; }
+        if (remote || master_ > 0.f) keepFeet();
         return 0;
     }
     if (!any && !anyPel) return armPost(0);
@@ -486,12 +515,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
     // v0.32: boardFeet are applied by the post pass, on the FINAL pose: in grinds ExpandedTricks moves the body against
     // the deck and draws the feet onto their sockets after this pass (log of 2026-12-04), so feet set here came off the
     // deck in game. Here they are only remembered.
-    if (anyKnee && (remote || master_ > 0.f)) {
-        postFeet_ = feet;
-        postBoardOk_ = gs.boardOk;
-        postBoard_ = gs.board;
-        feetReady_ = true;
-    }
+    if (anyKnee && (remote || master_ > 0.f)) keepFeet();
     return count;
 }
 
@@ -627,7 +651,7 @@ int Player::ApplyRemote(FTr* cs, int n, const ClipSet* set, const NetFrame& f, f
         L.legFixed = Clamp01(r.legW);
     }
     ToLocal(cs, parent_, n_, game_, localP_);
-    if (nLayers_ == 0) { postReady_ = feetReady_ = false; return 0; }
+    if (nLayers_ == 0) { postReady_ = feetReady_ = false; lastBoardOk_ = false; exitFeetW_ = 1.f; return 0; }
     GameState gs{};
     gs.manualRatio = 0.5f;
     return BlendLayers(cs, set, gs, dt, false, true);
@@ -743,13 +767,54 @@ void ToLocalPos(Quat pq, const float pp[3], const float ps[3], const float w[3],
 }
 } // namespace
 
+// 2026-12-05 (review): the legs (thigh, calf, foot, toes) from the game's pose (game) toward the placed one (cs) by w, in
+// each bone's parent frame: the local rotation slerped, the local offset lerped, then rebuilt from the hip down. (Lerping
+// the component positions cut the arcs: the shin came about 1 cm short halfway through a blend.)
+void Player::BlendLegsToward(FTr* cs, const FTr* game, float w) {
+    auto leg = [&](int i) { return rig_.footSide[i] >= 0 || i == rig_.thigh[0] || i == rig_.thigh[1] || i == rig_.calf[0] || i == rig_.calf[1]; };
+    Quat* lq = blendQ_;
+    float (*off)[3] = blendOff_;
+    for (int i = 0; i < n_; i++) {   // the locals of both poses, before any bone is rebuilt
+        const int p = parent_[i];
+        if (!leg(i) || p < 0) continue;
+        const Quat gp = TrQ(game[p]), pp = TrQ(cs[p]);
+        float og[3] = {game[i].px - game[p].px, game[i].py - game[p].py, game[i].pz - game[p].pz};
+        float op[3] = {cs[i].px - cs[p].px, cs[i].py - cs[p].py, cs[i].pz - cs[p].pz};
+        QRotVec(QInv(gp), og[0], og[1], og[2]);
+        QRotVec(QInv(pp), op[0], op[1], op[2]);
+        lq[i] = QSlerp(QMul(QInv(gp), TrQ(game[i])), QMul(QInv(pp), TrQ(cs[i])), w);
+        for (int k = 0; k < 3; k++) off[i][k] = og[k] + (op[k] - og[k]) * w;
+    }
+    for (int i = 0; i < n_; i++) {   // parents before children: a leg bone's parent is already rebuilt (or not a leg bone)
+        const int p = parent_[i];
+        if (!leg(i) || p < 0) continue;
+        const Quat pq = TrQ(cs[p]);
+        float o[3] = {off[i][0], off[i][1], off[i][2]};
+        QRotVec(pq, o[0], o[1], o[2]);
+        cs[i].px = cs[p].px + o[0]; cs[i].py = cs[p].py + o[1]; cs[i].pz = cs[p].pz + o[2];
+        const Quat q = QNorm(QMul(pq, lq[i]));
+        cs[i].qx = q.x; cs[i].qy = q.y; cs[i].qz = q.z; cs[i].qw = q.w;
+    }
+}
+
 int Player::PostApply(FTr* cs, int n) {
     const bool legs = postReady_, feet = feetReady_;
     postReady_ = feetReady_ = false;
+    probe_ = FeetProbe{};   // 2026-12-05 (review): a frame that places no foot logs nothing, not the last grind's
     if (!cs || n != n_ || n_ <= 0) return 0;
     int count = legs ? PostLegs(cs) : 0;
     // v0.32: the feet on the board, last, from where the game and the other mods have put them on the deck
-    if (feet && ApplyBoardFeet(cs, n_, rig_, postFeet_, postBoardOk_ && postFeet_.snap ? &postBoard_ : nullptr)) count += 4;
+    if (feet) {
+        // 2026-12-05: the feet are placed in full, then the legs blended back toward the game's by 1 - weight (a blend-in
+        // or -out moves them smoothly from the game's feet to the placed ones, the snap included)
+        const float w = postFeetW_;
+        FTr* game = postGame_;
+        if (w < 0.999f) std::memcpy(game, cs, sizeof(FTr) * n_);
+        if (ApplyBoardFeet(cs, n_, rig_, postFeet_, postBoardOk_ && postFeet_.snap ? &postBoard_ : nullptr, &probe_)) {
+            count += 4;
+            if (w < 0.999f) BlendLegsToward(cs, game, w);
+        }
+    }
     return count;
 }
 

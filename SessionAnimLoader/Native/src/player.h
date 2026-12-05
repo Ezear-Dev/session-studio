@@ -72,7 +72,9 @@ public:
     // weight. Without this, ExpandedTricks leg IK ("legs reach", planted feet) started again from our knee
     // and foot and stretched or twisted the shin. Returns the number of rewritten bones (0 if nothing to redo).
     int PostApply(FTr* cs, int n);
+    FeetProbe LastFeet() const { return probe_; }   // 2026-12-05: diagnostic (copied: written by the post pass)
     int PostLegs(FTr* cs);         // the leg replay and anti-stretch of PostApply
+    void BlendLegsToward(FTr* cs, const FTr* game, float w);   // PostApply: the placed legs back toward the game's
     // Game local rotations (before our layer) read on the last applied frame.
     void SnapshotGameLocals(Quat* out, int n) const;
     // P6: game local positions (before our layer) on the last frame: 3 floats per bone
@@ -181,8 +183,18 @@ private:
     bool postReady_ = false;
     bool feetReady_ = false;      // v0.32: boardFeet to apply in PostApply (on the final pose)
     bool postBoardOk_ = false;
-    BoardFeet postFeet_;
+    BoardFeet postFeet_;          // full values (the layers' weighted mean)
+    float postFeetW_ = 1.f;       // 2026-12-05: their weight; PostApply blends the placed legs with the game's by it
     BoardPose postBoard_;
+    // 2026-12-05 (owner: a flip trick out of a grind made the feet glitch): the deck of the last grind frame. Out of the
+    // grind (blend-out) the feet stay on it, not on a deck that flips away.
+    BoardPose lastBoard_;
+    bool lastBoardOk_ = false;
+    float exitFeetW_ = 1.f;       // 2026-12-05: the layers' feet weight on the last grind frame (BlendLayers)
+    FeetProbe probe_;             // 2026-12-05: where the feet ended on the deck (diagnostic, logged by main.cpp)
+    FTr postGame_[kMaxBones] = {};
+    Quat blendQ_[kMaxBones] = {};      // 2026-12-05: BlendLegsToward's local rotations and offsets
+    float blendOff_[kMaxBones][3] = {};   // 2026-12-05: the game's pose before the feet are placed (PostApply)
     float outP_[kMaxBones][3] = {};   // P6: local positions we compose with (game ones, own lengths for the legs we write)
     float refP_[kMaxBones][3] = {};   // P6: reference local positions (bone lengths), SetRefPositions
     bool haveRef_ = false;

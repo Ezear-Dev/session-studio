@@ -168,3 +168,17 @@ TEST(ws_read_from) {
     CHECK(!ReadFrom(d + L"\\missing.log", 0, out, &now));
     RemoveTree(d);
 }
+
+// 2026-12-05 (owner: a grind clip with only its feet moved was saved as "changes nothing!")
+TEST(clip_with_only_board_feet_has_an_effect) {
+    Clip c;
+    CHECK(ClipHasNoEffect(c));
+    c.boardFeet.lift[1] = 20.f;
+    CHECK(!ClipHasNoEffect(c));
+    Clip k;
+    k.boardFeet.knee[0] = 10.f;
+    CHECK(!ClipHasNoEffect(k));
+    Clip s;
+    s.boardFeet.snap = false;   // the switch alone moves nothing
+    CHECK(ClipHasNoEffect(s));
+}

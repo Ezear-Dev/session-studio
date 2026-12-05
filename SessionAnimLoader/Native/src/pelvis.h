@@ -55,7 +55,35 @@ constexpr float kDeckFootHalfLength = 39.75f - 8.f, kDeckFootHalfWidth = 10.25f;
 // reach), then the knee turn. False if nothing was done.
 // board (the visible deck in the same space, may be null): the slide stays in the deck's plane and on the deck, the
 // turn is about the deck's up. Without it (another player's skater), the foot's own sole plane is used.
-bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, const BoardPose* board = nullptr);
+// 2026-12-05 diagnostic: where each foot ended (deck frame, cm: x along the deck + toward the nose, y across; gap over the
+// deck model's surface), and the share of its slide kept (1 = all, less when the leg could not reach)
+struct FeetProbe {
+    bool on[2] = {false, false};
+    float k[2] = {1.f, 1.f};
+    float heelX[2] = {}, heelGap[2] = {}, ballX[2] = {}, ballGap[2] = {}, tipX[2] = {}, tipY[2] = {}, tipGap[2] = {};
+};
+// the sideways tilt of a snapped sole. Kept (the player and the editor, 2026-12-05, owner: "keep the foot's orientation
+// the clip gives; the deck surface describes the measured deck, it does not lay the shoe flat"): the pose's own tilt
+// (the game's, with the clip's turn and lift), turned only by the nose / tail's change of slope where the foot moved;
+// heel, ball and tip are then set onto the deck's surface (board.h). FlatOnDeck: laid flat on the deck's local surface
+// (offline comparison only).
+enum class SoleTilt { Kept, FlatOnDeck };
+// how much lower than the heel and the ball the shoe's tip point (kShoeTipAhead past the toe bone, at its level) is set,
+// so that the shoe's front end touches the deck the ball's sole touches: the shoe's shape, not a gap. Measured on the
+// character model (body.glb, bind pose, both shoes, 2026-12-05), heights of the sole's underside along the sole normal
+// from the toe bone: heel -0.40, under the ankle -0.3, ball -0.11, then the toe cap rises: +0.02 at 3 cm, +0.29 at 6,
+// +0.51 at 8, +0.70 at the front end (9.4 cm). 0.70 + 0.11: the front end on the deck (2026-12-05, owner: the tips stood
+// a little over the deck in game with 0.6, which left the front end about 0.24 cm up). A rigid toe can not lay that
+// curved cap down everywhere: the middle of the cap (4 to 6 cm) then goes about 0.14 cm under the ball's level.
+constexpr float kTipSoleRise = 0.81f;
+// 2026-12-05 (owner, in game and in replay, BS Boardslide: with the heel up the shoe's tip stood visibly off the deck
+// while the flat sole touched it, even with the surface 0.3 cm lower): with the heel up only, the tip point is set this
+// much lower again, reached over the first 7 deg of lift (no jump when a lift starts). Seen in game, not measured: the
+// game's shoe may not be body.glb's. The flat foot does not use it.
+constexpr float kTipHeelUpDrop = 0.5f, kTipDropFullLift = 7.f;
+inline float TipHeelUpDrop(float lift) { return lift <= 0.f ? 0.f : lift >= kTipDropFullLift ? kTipHeelUpDrop : kTipHeelUpDrop * lift / kTipDropFullLift; }
+bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, const BoardPose* board = nullptr,
+                    FeetProbe* probe = nullptr, SoleTilt tilt = SoleTilt::Kept);
 // the same changes written for the other body side (a mirrored clip): measured on this pose, through the hip plane
 BoardFeet MirrorBoardFeet(const FTr* cs, const PelvisRig& r, const BoardFeet& f);
 // for the editor's handles, on the pose WITHOUT the change of that side: the knee turn that points the knee toward

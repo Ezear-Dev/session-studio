@@ -119,10 +119,10 @@ bool BuildRealBoardMesh(const BoardPose& board, int deckBone, Mesh& out) {
     BoardRig rigid;   // no truck or wheel bones: the rigid layout, whatever the skeleton's board does
     rigid.deck = deck;
     rigid.ok = true;
-    return BuildBoardMesh(rigid, cs, true, out);   // true: placed where it was, never moved down onto its wheels
+    return BuildBoardMesh(rigid, cs, true, out, kDeckTopOverFlipper + kFlipperAboveDeckBone);   // true: placed where it was, never moved down onto its wheels
 }
 
-bool BuildBoardMesh(const BoardRig& r, const std::vector<FTr>& cs, bool positionsRecorded, Mesh& out) {
+bool BuildBoardMesh(const BoardRig& r, const std::vector<FTr>& cs, bool positionsRecorded, Mesh& out, float deckTop) {
     out.Clear();
     const int n = (int)cs.size();
     if (!r.ok || r.deck >= n || !Fin(cs[r.deck])) return false;
@@ -156,7 +156,7 @@ bool BuildBoardMesh(const BoardRig& r, const std::vector<FTr>& cs, bool position
         for (int i = 0; i <= N; i++) {
             const float x = -kDeckHalfLength + 2.f * kDeckHalfLength * (float)i / N;
             const float w = HalfWidth(x), k = Kick(x), ks = KickSlope(x), ws = HalfWidthSlope(x);
-            const float zt = kDeckTop + k, zb = kDeckTop - kDeckThick + k;
+            const float zt = deckTop + k, zb = deckTop - kDeckThick + k;
             const V nTop = ax * (-ks) + az, nBot = (ax * (-ks) + az) * -1.f;
             tl[i] = o.Vert(L2W(x, -w, zt), nTop, kBoardGrip);
             tr[i] = o.Vert(L2W(x, w, zt), nTop, kBoardGrip);
@@ -173,7 +173,7 @@ bool BuildBoardMesh(const BoardRig& r, const std::vector<FTr>& cs, bool position
             o.Quad(sr0[i], sr0[i + 1], sr1[i + 1], sr1[i]);
         }
         // nose mark: a light arrow on the grip pointing to the nose
-        const float zx = kDeckTop + 0.08f;
+        const float zx = deckTop + 0.08f;
         const uint32_t a = o.Vert(L2W(36.f, 0.f, zx + Kick(36.f)), az, kBoardNose);
         const uint32_t b = o.Vert(L2W(29.f, -3.2f, zx + Kick(29.f)), az, kBoardNose);
         const uint32_t c = o.Vert(L2W(29.f, 3.2f, zx + Kick(29.f)), az, kBoardNose);
@@ -186,7 +186,7 @@ bool BuildBoardMesh(const BoardRig& r, const std::vector<FTr>& cs, bool position
         if (!Unit(wb - wa, axle)) axle = ay;
         const V mid = (wa + wb) * 0.5f;
         const float xt = t == 0 ? 21.3f : -21.3f;
-        const V base = L2W(xt, 0.f, kDeckTop - kDeckThick);
+        const V base = L2W(xt, 0.f, deckTop - kDeckThick);
         o.Tube(wa + axle * 1.2f, wb - axle * 1.2f, 0.7f, kBoardMetal);                                     // axle
         V e1, e2;
         {

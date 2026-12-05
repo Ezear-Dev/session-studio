@@ -204,7 +204,8 @@ TEST(real_board_mesh_rides_on_the_ground) {
         if (v.rgba == kBoardNose) { noseX += v.pos[0]; nose++; }
     }
     CHECK(std::fabs(wheelLow) < 0.5f);                 // wheels on the floor
-    CHECK(gripLow > 8.5f && gripLow < 10.f);           // the toe bones are at 11 cm while riding
+    CHECK(gripLow > 10.5f && gripLow < 11.5f);         // the toe bones are at 11 cm while riding (2026-12-05: the grip
+                                                       // is where the game's feet rest, board.h)
     CHECK(grip > 0 && gripUp / grip > 0.9f);
     CHECK(nose > 0 && noseX / nose > 25.f);
     b.q = QFromRotatorDeg(0.f, 0.f, 180.f); b.p[2] = 40.f;   // upside down in the air: it stays where it was recorded
