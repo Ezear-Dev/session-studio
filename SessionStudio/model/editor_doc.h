@@ -80,7 +80,9 @@ public:
     // 2026-11-25 landing sync: a landing clip (state Landing; named = the landing of one trick, edited over that
     // trick's recorded ground tail). Legs are editable in trick and landing clips.
     bool IsLandingClip() const { return (clip_.states & ST_Landing) != 0 && !IsTrickClip(); }
-    bool LegsEditable() const { return IsTrickClip() || IsLandingClip(); }
+    // 2026-12-05: a grind clip with "Feet snap the board" off: its legs are posed like any other bone
+    bool FreeFeet() const { return (clip_.states & ST_Grind) != 0 && !clip_.boardFeet.snap; }
+    bool LegsEditable() const { return IsTrickClip() || IsLandingClip() || FreeFeet(); }
     // held pose (play.hold): one pose (the keys at t = 0) applied all the time over the game's own animation; the
     // timeline only scrubs the original animation to preview it. Not for one-shot clips (tricks, landing).
     bool CanHold() const { return !IsTrickClip() && !(clip_.states & ST_Landing); }
@@ -185,7 +187,11 @@ public:
     // v0.32 "feet on the board" (grind clips): the handles set the clip's boardFeet, never leg keys. LegSide: 0 / 1 for
     // a thigh, calf, foot or toe of that side, else -1. Each Board* call measures on the pose without that change and
     // writes the clip value (the caller takes the undo checkpoint); false if nothing could be measured.
-    bool BoardFeetOn() const { return (clip_.states & ST_Grind) != 0 && rig_.Ok(); }
+    bool BoardFeetOn() const { return (clip_.states & ST_Grind) != 0 && clip_.boardFeet.snap && rig_.Ok(); }
+    // Turns "Feet snap the board" off (the feet stay where they are seen: boardFeet become leg keys) or on (the leg
+    // keys are removed: the game's feet). One undo step. t: the instant shown. false: a foot could not stay exactly (with
+    // the pelvis moved, leg keys reach from the hip before the move)
+    bool SetFeetSnap(bool on, float t);
     int LegSide(int bone) const;
     bool BoardKneeToward(int side, const float target[3], float t);
     bool BoardFootTo(int side, const float target[3], float t);

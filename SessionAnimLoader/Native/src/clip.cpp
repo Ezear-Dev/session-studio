@@ -379,7 +379,9 @@ std::string ClipToJson(const Clip& c) {
         }
         JPut(root, "pelvis", std::move(pel));
     }
-    if (HasBoardFeet(c)) {   // v0.32: written only when used, so older files stay byte for byte the same
+    // v0.32: written only when used, so older files stay byte for byte the same. "snap": false alone counts: the editor
+    // reads from it that the legs of this grind clip are posed freely
+    if (HasBoardFeet(c) || !c.boardFeet.snap) {
         JValue bf = JObj();
         const char* side[2] = {"left", "right"};
         const BoardFeet& b = c.boardFeet;

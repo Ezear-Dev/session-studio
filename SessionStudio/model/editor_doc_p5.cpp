@@ -463,3 +463,104 @@ int EditorDoc::SeedKeys() {
     }
     return count;
 }
+
+// ------------------------------------------------------------------ "Feet snap the board" on / off (2026-12-05)
+bool EditorDoc::SetFeetSnap(bool on, float t) {
+    if (!(clip_.states & ST_Grind) || on == clip_.boardFeet.snap || BoneCount() == 0) return true;
+    bool exact = true;
+    Checkpoint("feet snap the board");
+    if (!std::isfinite(t)) t = 0.f;
+    t = std::clamp(t, 0.f, clip_.duration);
+    auto isLeg = [&](const std::string& n) { return IsLegBone(n); };
+    for (auto it = pending_.begin(); it != pending_.end();) it = isLeg(skel_.names[it->first]) ? pending_.erase(it) : std::next(it);
+    // what is seen with the board settings, at the instants the clip is keyed (0 and the one shown included)
+    struct Baked { int bone; float t; Quat key; };
+    std::vector<Baked> keys;
+    if (!on && rig_.Ok() && clip_.boardFeet.Any()) {
+        std::vector<float> times{0.f};
+        if (!IsHold()) {
+            for (float k : KeyTimes(-1)) times.push_back(k);
+            times.push_back(KeyTime(t));
+        }
+        std::sort(times.begin(), times.end());
+        times.erase(std::unique(times.begin(), times.end(), [](float a, float b) { return std::fabs(a - b) < 1e-3f; }), times.end());
+        const BoardFeet none;
+        for (float tau : times) {
+            const float at = IsHold() ? t : tau;   // a held pose: as seen where the user is
+            std::vector<FTr> seen, base;
+            ComponentPose(at, seen, false);
+            feetOverride_ = &none;
+            ComponentPose(at, base, false, false, false);   // without the pelvis offset: it is applied after the keys
+            feetOverride_ = nullptr;
+            float off[3];
+            PelvisOffset(at, off);
+            const bool moved = off[0] != 0.f || off[1] != 0.f || off[2] != 0.f;
+            for (int s = 0; s < 2; s++) {
+                if (!clip_.boardFeet.Side(s)) continue;
+                const int th = rig_.thigh[s], ca = rig_.calf[s], ft = rig_.foot[s], toe = rig_.toe[s];
+                Quat qt = TrQ(seen[th]), qc = TrQ(seen[ca]);
+                const Quat qf = TrQ(seen[ft]);
+                if (moved) {   // the pelvis offset keeps the feet: reach the same ankle and knee from the unmoved hip
+                    const float ankle[3] = {seen[ft].px, seen[ft].py, seen[ft].pz}, knee[3] = {seen[ca].px, seen[ca].py, seen[ca].pz};
+                    // the knee side is found by trying: turn the solved chain about hip -> ankle, apply the offset and
+                    // keep the turn that brings the knee nearest (every 10 deg, then ever finer around the best)
+                    auto miss = [&](float swivel, Quat& a, Quat& b) {
+                        Quat h;
+                        if (!SolveTwoBoneIK(base[th], base[ca], base[ft], ankle, swivel, false, a, b, h)) return 1e30f;
+                        std::vector<FTr> p = base;
+                        // the child's position, carried by the parent's new rotation
+                        auto carry = [&](int parent, int child, Quat q) {
+                            float v[3] = {base[child].px - base[parent].px, base[child].py - base[parent].py, base[child].pz - base[parent].pz};
+                            QRotVec(QInv(TrQ(base[parent])), v[0], v[1], v[2]);
+                            QRotVec(q, v[0], v[1], v[2]);
+                            p[child].px = p[parent].px + v[0]; p[child].py = p[parent].py + v[1]; p[child].pz = p[parent].pz + v[2];
+                        };
+                        auto turn = [&](int bone, Quat q) { p[bone].qx = q.x; p[bone].qy = q.y; p[bone].qz = q.z; p[bone].qw = q.w; };
+                        turn(th, a); turn(ca, b); turn(ft, qf);
+                        carry(th, ca, a);
+                        carry(ca, ft, b);
+                        ApplyPelvisOffset(p.data(), (int)p.size(), rig_, off);
+                        const float x = p[ca].px - knee[0], y = p[ca].py - knee[1], z = p[ca].pz - knee[2];
+                        return x * x + y * y + z * z;
+                    };
+                    float best = 0.f, bestMiss = 1e30f;
+                    for (float step = 10.f, from = -180.f, to = 180.f; step > 0.01f; from = best - step, to = best + step, step *= 0.2f)
+                        for (float d = from; d <= to + step * 0.5f; d += step) {
+                            Quat a, b;
+                            const float m = miss(d, a, b);
+                            if (m < bestMiss) { bestMiss = m; best = d; }
+                        }
+                    if (bestMiss >= 1e30f) { exact = false; continue; }
+                    auto len = [&](const float* a, const FTr& b) { return std::sqrt((a[0] - b.px) * (a[0] - b.px) + (a[1] - b.py) * (a[1] - b.py) + (a[2] - b.pz) * (a[2] - b.pz)); };
+                    const float hipAt[3] = {base[th].px, base[th].py, base[th].pz}, kneeAt[3] = {base[ca].px, base[ca].py, base[ca].pz};
+                    if (len(ankle, base[th]) > len(hipAt, base[ca]) + len(kneeAt, base[ft]) - 0.02f) exact = false;
+                    miss(best, qt, qc);
+                }
+                auto keyOf = [&](int bone, Quat local) {
+                    if (bone >= 0) keys.push_back(Baked{bone, tau, KeyFor(bone, -1, QNorm(local), at)});   // -1: the new track has weight 1
+                };
+                const int hip = skel_.parents[th];
+                keyOf(th, QMul(QInv(hip >= 0 ? TrQ(base[hip]) : QIdent), qt));
+                keyOf(ca, QMul(QInv(qt), qc));
+                keyOf(ft, QMul(QInv(qc), qf));
+                if (toe >= 0) keyOf(toe, QMul(QInv(qf), TrQ(seen[toe])));
+            }
+        }
+    }
+    // the clip's former leg keys go either way
+    clip_.tracks.erase(std::remove_if(clip_.tracks.begin(), clip_.tracks.end(), [&](const Track& tr) { return isLeg(tr.bone); }), clip_.tracks.end());
+    clip_.boardFeet = BoardFeet{};
+    clip_.boardFeet.snap = on;
+    for (const Baked& k : keys) {
+        int i = TrackIndex(k.bone);
+        if (i < 0) {
+            Track tr;
+            tr.bone = skel_.names[k.bone];
+            tr.index = k.bone;
+            clip_.tracks.push_back(tr);
+            i = (int)clip_.tracks.size() - 1;
+        }
+        clip_.tracks[i].keys.push_back(Key{k.t, k.key, true});
+    }
+    return exact;
+}
