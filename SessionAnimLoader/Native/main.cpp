@@ -310,7 +310,7 @@ void ApplyPose(uint8_t* mesh) {
     if (g_player->LastDraw().serial != s_draw) {
         const Player::Draw& d = g_player->LastDraw();
         s_draw = d.serial;
-        Log("random trick: %s (drawn among %d)", d.game ? "the game's own animation" : d.file, d.choices);
+        Log("random %s: %s (drawn among %d)", d.grind ? "grind" : "trick", d.game ? "the game's own animation" : d.file, d.choices);
     }
     DiagStage(1, arr->data);
     if (changed > 0) InterlockedIncrement(&g_applied);

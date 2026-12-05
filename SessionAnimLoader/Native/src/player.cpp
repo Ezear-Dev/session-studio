@@ -36,11 +36,16 @@ void Player::DrawTrick(const ClipSet& set, const GameState& gs) {
     const int n = TrickPool((int)set.clips.size(), [&](int i) { return &set.clips[i]; }, th, gs.stance, gs.goofy, pool, kMaxDraw);
     if (n == 0) return;
     bool game = false;
-    for (const DrawSlot& s : set.gameDraw) game = game || (s.trickHash == th && s.stance == gs.stance && s.goofy == gs.goofy);
+    for (const DrawSlot& s : set.gameDraw) game = game || (!s.grind && s.trickHash == th && s.stance == gs.stance && s.goofy == gs.goofy);
     const int total = n + (game ? 1 : 0);
     if (total < 2) return;
+    const int r = DrawAmong(((uint64_t)th << 8) | ((uint64_t)gs.stance << 1) | (gs.goofy ? 1u : 0u), pool, n, total);
+    pick_ = r < n ? Pick::Clip : Pick::Game;
+    strncpy_s(pickFile_, r < n ? pool[r]->file.c_str() : "", _TRUNCATE);
+}
+
+int Player::DrawAmong(uint64_t figure, const Clip* const* pool, int n, int total) {
     auto id = [&](int i) -> uint64_t { return i < n ? LinkHash(pool[i]->file) : kGameLink; };
-    const uint64_t figure = ((uint64_t)th << 8) | ((uint64_t)gs.stance << 1) | (gs.goofy ? 1u : 0u);
     Turn* turn = nullptr;
     for (int i = 0; i < nTurns_; i++) if (turns_[i].figure == figure) turn = &turns_[i];
     int last = -1;
@@ -52,12 +57,39 @@ void Player::DrawTrick(const ClipSet& set, const GameState& gs) {
         turn->figure = figure;
     }
     turn->last = id(r);
-    pick_ = r < n ? Pick::Clip : Pick::Game;
-    strncpy_s(pickFile_, r < n ? pool[r]->file.c_str() : "", _TRUNCATE);
     draw_.serial++;
     draw_.choices = total;
-    draw_.game = pick_ == Pick::Game;
-    strncpy_s(draw_.file, pickFile_, _TRUNCATE);
+    draw_.game = r >= n;
+    draw_.grind = (figure & 0x80u) != 0;
+    strncpy_s(draw_.file, r < n ? pool[r]->file.c_str() : "", _TRUNCATE);
+    return r;
+}
+
+const Player::GrindPick* Player::FindGrindPick(const GameState& gs) const {
+    for (int i = 0; i < nGrind_; i++) {
+        const GrindPick& g = grindPicks_[i];
+        if (g.hash == gs.grindHash && g.stance == gs.groundStance && g.goofy == gs.goofy) return &g;
+    }
+    return nullptr;
+}
+
+// the grind's draw, as a trick's, once per grind and name. Called from the pose hook: no allocation
+void Player::DrawGrind(const ClipSet& set, const GameState& gs) {
+    if (FindGrindPick(gs)) return;
+    GrindPick& g = nGrind_ < kMaxGrindPicks ? grindPicks_[nGrind_++] : grindPicks_[nextGrind_++ % kMaxGrindPicks];
+    g.hash = gs.grindHash; g.stance = gs.groundStance; g.goofy = gs.goofy; g.pick = Pick::Rule; g.file[0] = 0;
+    const int st = gs.groundStance >= 0 && gs.groundStance < STANCE_Count ? gs.groundStance : (gs.sw ? STANCE_Switch : STANCE_Normal);
+    const Clip* pool[kMaxDraw];
+    const int n = TrickPool((int)set.clips.size(), [&](int i) { return &set.clips[i]; }, gs.grindHash, st, gs.goofy, pool, kMaxDraw, ST_Grind);
+    if (n == 0) return;
+    bool game = false;
+    for (const DrawSlot& s : set.gameDraw) game = game || (s.grind && s.trickHash == gs.grindHash && s.stance == st && s.goofy == gs.goofy);
+    const int total = n + (game ? 1 : 0);
+    if (total < 2) return;
+    // bit 7: a grind's turns apart from a trick's of the same name
+    const int r = DrawAmong(((uint64_t)gs.grindHash << 8) | 0x80u | ((uint64_t)st << 1) | (gs.goofy ? 1u : 0u), pool, n, total);
+    g.pick = r < n ? Pick::Clip : Pick::Game;
+    strncpy_s(g.file, r < n ? pool[r]->file.c_str() : "", _TRUNCATE);
 }
 
 // 2026-12-05: out of a grind the feet follow the visible deck while its up is within 45 deg of the skater's (BlendLayers)
@@ -94,6 +126,9 @@ void Player::SetRig(const int* parent, int n, MirrorMap map) {
     prevDis_ = disOn_ = false;
     drawn_ = false;
     pick_ = Pick::Rule;
+    nGrind_ = nextGrind_ = 0;
+    grindOver_ = false;
+    grindOff_ = 0.f;
 }
 
 void Player::SetLegBones(const std::vector<bool>& isLeg) {
@@ -273,6 +308,18 @@ int Player::Apply(FTr* cs, int n, const ClipSet* set, const GameState& gs, float
         DrawTrick(*set, gs);
     }
     if (gs.kickflip && pick_ == Pick::Game) trickLink_ = kGameLink;
+    // 2026-12-05: the grind's draw (never while a trick is on: a flip out of a rail still flagged as grinding)
+    if (newPop) grindOver_ = true;
+    if (!gs.grind) {
+        grindOff_ += dt;
+        if (grindOff_ > kGap) grindOver_ = true;
+    } else {
+        grindOff_ = 0.f;
+        if (!gs.kickflip && gs.grindHash && set) {
+            if (grindOver_) { nGrind_ = nextGrind_ = 0; grindOver_ = false; }
+            DrawGrind(*set, gs);
+        }
+    }
     // winning clip; during a trick, a clip of that trick comes before the others (e.g. pop from a manual)
     const Clip* win = Choose(set, gs, gs.kickflip);
     // (a clip for "every trick" has no landing of its own: it never changes which landing plays)
@@ -751,7 +798,13 @@ const Clip* Player::Choose(const ClipSet* set, const GameState& gs, bool trickOn
         }
         return w;
     };
-    if (bits) win = pick(bits, stateStance);
+    if (bits) {   // the grind's drawn clip (if switched off or removed meanwhile, the usual rule takes over)
+        const GrindPick* g = gs.grind ? FindGrindPick(gs) : nullptr;
+        if (g && g->pick == Pick::Clip) for (auto& c : set->clips)
+            if (c.file == g->file && c.enabled && !c.foreign && (c.states & ST_Grind) && c.trickHash == gs.grindHash && feetOk(c) && (c.stances & stateStance)) return &c;
+        // the game's own animation drawn: no grind clip at all
+        win = pick(g && g->pick == Pick::Game ? bits & ~(uint32_t)ST_Grind : bits, stateStance);
+    }
     // lot 5: fallback for the base poses on the board: a push, a crouch or a landing with no clip of their own keep the
     // riding clip (normal / switch stance: riding has no fakie / nollie). Nothing off the board: Riding only on the board.
     if (!win && (bits & (ST_Pushing | ST_Crouch | ST_Landing)))

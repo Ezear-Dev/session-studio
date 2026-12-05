@@ -4,10 +4,11 @@
 
 bool DrawSlotOf(const std::string& figureKey, DrawSlot& out) {
     FigureVariant v;
-    if (!ParseFigureKey(figureKey, v) || v.state != ST_Trick || v.trick.empty()) return false;
+    if (!ParseFigureKey(figureKey, v) || (v.state != ST_Trick && v.state != ST_Grind) || v.trick.empty()) return false;
     out.trickHash = TrickHash(v.trick);
     out.stance = v.stance;
     out.goofy = v.goofy;
+    out.grind = v.state == ST_Grind;
     return true;
 }
 

@@ -107,7 +107,7 @@ public:
     float RemoteTime(int i) const { return i >= 0 && i < nLayers_ ? layers_[i].tFixed : -1.f; }   // tests
     int RigBones() const { return n_; }
     // v0.31 random draw of trick clips: the seed (tests), and the last draw made among 2 or more (log)
-    struct Draw { uint32_t serial = 0; int choices = 0; bool game = false; char file[260] = {}; };
+    struct Draw { uint32_t serial = 0; int choices = 0; bool game = false; bool grind = false; char file[260] = {}; };
     void SetSeed(uint64_t seed) { rng_ = seed; }
     const Draw& LastDraw() const { return draw_; }
     const CycleTracker& Cycle() const { return cyc_; }   // 2026-11-25: the game's step cycle (journal)
@@ -145,6 +145,9 @@ private:
     static uint64_t LinkHash(const std::string& link);
     static constexpr uint64_t kGameLink = ~0ull;   // v0.31: the game's own animation was drawn: no clip's landing
     void DrawTrick(const ClipSet& set, const GameState& gs);
+    void DrawGrind(const ClipSet& set, const GameState& gs);
+    // one of total choices (the n clips of pool, then the game's animation), never the figure's previous one; logged
+    int DrawAmong(uint64_t figure, const Clip* const* pool, int n, int total);
     uint64_t Random();
     int BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float dt, bool newPop, bool remote);
     void Rebind(const ClipSet* set);
@@ -220,6 +223,15 @@ private:
     static constexpr int kMaxTurns = 64;
     Turn turns_[kMaxTurns] = {};
     int nTurns_ = 0, nextTurn_ = 0;
+    // 2026-12-05: grinds are drawn once per grind. The picks of the grind in progress are kept by name (the game renames
+    // grinds mid-grind and back); it ends kGap s after the skater left the rail, or at a pop
+    struct GrindPick { uint32_t hash = 0; int stance = 0; bool goofy = false; Pick pick = Pick::Rule; char file[260] = {}; };
+    static constexpr int kMaxGrindPicks = 4;
+    GrindPick grindPicks_[kMaxGrindPicks];
+    int nGrind_ = 0, nextGrind_ = 0;
+    bool grindOver_ = false;
+    float grindOff_ = 0.f;
+    const GrindPick* FindGrindPick(const GameState& gs) const;
     uint64_t rng_ = 0;
     Draw draw_;
     float legW_ = 1.f;

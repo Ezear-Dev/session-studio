@@ -70,8 +70,12 @@ Every frame, among the enabled clips whose state, stance and feet match:
 foot and share the highest priority are drawn at random, whatever else they cover (rules 3 and 4 do not choose between
 them). The pick holds until the next pop. The same result never comes out twice in a row for a given trick, stance and
 foot, so two choices take turns. One clip alone always plays, as before. A clip of higher priority plays alone. A clip
-for every trick is never part of a draw (with a higher priority it still plays instead). Ground states are not drawn.
-A landing with a `link` follows the clip that was drawn.
+for every trick is never part of a draw (with a higher priority it still plays instead). Ground states are not drawn
+(except grinds, below). A landing with a `link` follows the clip that was drawn.
+
+**Grinds: random draw** (mod v0.32). The clips of one named grind are drawn the same way, once per grind: the pick holds
+while the skater stays on the rail (a loss of contact under 0.2 s is the same grind; a pop starts a new one). A clip for
+every grind is never part of a draw. **Game animation** is offered for a named grind too.
 
 **Game animation** (a row under the clips of a trick, in the Library drawer with "This variant" and in Browse): switched
 on, the game's own animation takes part in that figure's draw, as often as each clip. When it comes out, no clip of yours
@@ -83,10 +87,10 @@ plays. It needs at least one clip of the trick that is on. The choice is saved i
 ```
 
 In multiplayer, the other players see what was drawn on your side (they need the same clips, as before). The mod's log
-has one line per draw (`random trick: ...`).
+has one line per draw (`random trick: ...`, `random grind: ...`).
 
 Browse shows what plays on each variant (variant detail, on the right). **Clip settings** lists the clips of the variant
-under **One at random at each pop** (those marked "in the draw" take turns), or **Several clips on this variant** (the
+under **One at random at each pop** (or **at each grind**; those marked "in the draw" take turns), or **Several clips on this variant** (the
 one marked "plays").
 
 Between two ground poses, the change is cross-faded for at least the size of the pose gap (up to 0.8 s). A trick

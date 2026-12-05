@@ -421,11 +421,11 @@ bool SetGameDrawFile(const std::wstring& clipsDir, const FigureVariant& v, bool 
     std::vector<std::string> keys;
     if (!ReadGameDrawFile(clipsDir, keys, err)) return false;
     DrawSlot want;
-    if (!DrawSlotOf(FigureKey(v), want)) { err = "only tricks have a random draw"; return false; }
+    if (!DrawSlotOf(FigureKey(v), want)) { err = "only tricks and named grinds have a random draw"; return false; }
     bool there = false;
     for (size_t i = keys.size(); i-- > 0;) {
         DrawSlot s;
-        if (!DrawSlotOf(keys[i], s) || s.trickHash != want.trickHash || s.stance != want.stance || s.goofy != want.goofy) continue;
+        if (!DrawSlotOf(keys[i], s) || s.grind != want.grind || s.trickHash != want.trickHash || s.stance != want.stance || s.goofy != want.goofy) continue;
         there = true;
         if (!on) keys.erase(keys.begin() + (long long)i);
     }

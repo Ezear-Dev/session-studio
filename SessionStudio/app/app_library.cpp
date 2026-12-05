@@ -244,7 +244,7 @@ void App::LibraryClips() {
         ImGui::Dummy(ImVec2(0, fs * 0.15f));
         ImGui::PopID();
     }
-    if (!clipsAll_ && ShownVar().state == ST_Trick) GameDrawRow(ShownVar(), DrawFor(ClipPtrs(), ShownVar(), gameDraw_));
+    if (!clipsAll_ && (ShownVar().state == ST_Trick || (ShownVar().state == ST_Grind && !ShownVar().trick.empty()))) GameDrawRow(ShownVar(), DrawFor(ClipPtrs(), ShownVar(), gameDraw_));
     if (!shown) {
         ImGui::PushTextWrapPos(0.f);
         ImGui::TextColored(theme::Text2, "%s", clipsAll_ ? "No clip in the game folder." : "No clip for this variant yet. \"+ New clip\" makes one; Ctrl+S saves it into the game.");
@@ -260,12 +260,14 @@ void App::LibraryClips() {
 void App::GameDrawRow(const FigureVariant& v, const FigureDraw& d) {
     const float fs = ImGui::GetFontSize();
     ImGui::PushID("##gamedraw");
+    const bool grind = v.state == ST_Grind;
     const bool chosen = HasGameDraw(gameDraw_, v);
     bool on = chosen;
     ImGui::BeginDisabled(!gameDrawErr_.empty());
     if (ui::Switch("##on", &on)) ToggleGameDraw(v, on);
     ImGui::EndDisabled();
-    const char* tip = "On: the game's own animation is drawn too, as often as each clip that is on.\nWhen it comes out, no clip of yours plays on the trick, and no landing of these clips.";
+    const char* tip = grind ? "On: the game's own animation is drawn too, as often as each clip that is on.\nWhen it comes out, no grind clip of yours plays on this grind."
+                            : "On: the game's own animation is drawn too, as often as each clip that is on.\nWhen it comes out, no clip of yours plays on the trick, and no landing of these clips.";
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
@@ -273,8 +275,8 @@ void App::GameDrawRow(const FigureVariant& v, const FigureDraw& d) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
     ImGui::PushTextWrapPos(0.f);
     if (!gameDrawErr_.empty()) ImGui::TextColored(theme::Warn, "%s", gameDrawErr_.c_str());
-    else if (chosen && !d.game) ImGui::TextColored(theme::Text3, "%s", "Switch on a clip of this trick to draw between them.");
-    else if (d.Choices() >= 2) ImGui::TextColored(theme::Accent, "At each pop, one of %d is drawn at random, never the same twice in a row.", d.Choices());
+    else if (chosen && !d.game) ImGui::TextColored(theme::Text3, "%s", grind ? "Switch on a clip of this grind to draw between them." : "Switch on a clip of this trick to draw between them.");
+    else if (d.Choices() >= 2) ImGui::TextColored(theme::Accent, "At each %s, one of %d is drawn at random, never the same twice in a row.", grind ? "grind" : "pop", d.Choices());
     ImGui::PopTextWrapPos();
     ImGui::Dummy(ImVec2(0, fs * 0.15f));
     ImGui::PopID();
@@ -285,7 +287,8 @@ void App::ToggleGameDraw(const FigureVariant& v, bool on) {
     if (!SetGameDrawFile(clipsDir_, v, on, err)) { Status(err); return; }
     ReadGameDrawFile(clipsDir_, gameDraw_, gameDrawErr_);
     scanAge_ = 99.f;
-    Status(on ? "the game's own animation joins the draw of this trick" : "the game's own animation is out of the draw of this trick");
+    const std::string what = v.state == ST_Grind ? "grind" : "trick";
+    Status(on ? "the game's own animation joins the draw of this " + what : "the game's own animation is out of the draw of this " + what);
 }
 
 void App::LibraryCaptures() {

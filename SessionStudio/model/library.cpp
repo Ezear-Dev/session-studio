@@ -166,11 +166,11 @@ bool CardMatches(const LibCard& c, const LibFilter& f) {
 }
 
 bool HasGameDraw(const std::vector<std::string>& gameKeys, const FigureVariant& v) {
-    if (v.state != ST_Trick) return false;
+    if ((v.state != ST_Trick && v.state != ST_Grind) || v.trick.empty()) return false;
     const uint32_t th = TrickHash(v.trick);
     for (const std::string& k : gameKeys) {
         DrawSlot s;
-        if (DrawSlotOf(k, s) && s.trickHash == th && s.stance == v.stance && s.goofy == v.goofy) return true;
+        if (DrawSlotOf(k, s) && s.grind == (v.state == ST_Grind) && s.trickHash == th && s.stance == v.stance && s.goofy == v.goofy) return true;
     }
     return false;
 }
@@ -180,9 +180,9 @@ FigureDraw DrawFor(const std::vector<const Clip*>& clips, const FigureVariant& v
     auto one = [&](int i) {
         if (i >= 0) d.clips.push_back(i);
     };
-    if (v.state == ST_Trick && !v.trick.empty()) {
+    if ((v.state == ST_Trick || v.state == ST_Grind) && !v.trick.empty()) {
         const Clip* pool[kMaxDraw];
-        const int n = TrickPool((int)clips.size(), [&](int i) { return clips[i]; }, TrickHash(v.trick), v.stance, v.goofy, pool, kMaxDraw);
+        const int n = TrickPool((int)clips.size(), [&](int i) { return clips[i]; }, TrickHash(v.trick), v.stance, v.goofy, pool, kMaxDraw, v.state);
         for (int k = 0; k < n; k++)
             for (int i = 0; i < (int)clips.size(); i++)
                 if (clips[i] == pool[k]) { d.clips.push_back(i); break; }

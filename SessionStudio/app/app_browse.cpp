@@ -389,7 +389,7 @@ void App::BrowseDetail(const LibCard& card, const FigureVariant& cur, const std:
         ImGui::PushTextWrapPos(0.f);
         ImGui::TextColored(theme::Text2, "%s: %s", d.Choices() >= 2 ? "Plays in game, one at random" : "Plays in game", who.c_str());
         ImGui::PopTextWrapPos();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Among your clips that are on for this variant, those the game plays\n(higher priority first). Several clips of a trick take turns at random. Saved files only.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Among your clips that are on for this variant, those the game plays\n(higher priority first). Several clips of a trick or of a grind take turns at random. Saved files only.");
     }
     ImGui::Spacing();
     // its clips
@@ -420,7 +420,7 @@ void App::BrowseDetail(const LibCard& card, const FigureVariant& cur, const std:
         ImGui::PopID();
     }
     if (!listed) ImGui::TextColored(theme::Text3, "%s", "No clip of yours for this variant yet.");
-    else if (v.state == ST_Trick) GameDrawRow(v, DrawFor(clipPtrs, v, gameDraw_));
+    else if (v.state == ST_Trick || (v.state == ST_Grind && !v.trick.empty())) GameDrawRow(v, DrawFor(clipPtrs, v, gameDraw_));
     ImGui::Spacing();
     ImGui::Spacing();
     if (ui::Button("Animate this variant", ui::Kind::Primary, ImVec2(-1, ImGui::GetFrameHeight() * 1.3f))) AnimateVariant(v, false);
