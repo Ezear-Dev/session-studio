@@ -111,7 +111,7 @@ std::vector<EditorDoc::KeyGroup> EditorDoc::KeyGroups(bool allEditable) const {
     std::vector<KeyGroup> out;
     for (auto& G : groups) if (!G.bones.empty()) out.push_back(std::move(G));
     const int pel = PelvisBone();
-    if (pel >= 0 && (!clip_.pelvis.empty() || allEditable)) {
+    if (pel >= 0 && (!clip_.pelvis.empty() || !clip_.pelvisRot.empty() || allEditable)) {
         KeyGroup G;
         G.id = "pelvis"; G.label = "Pelvis"; G.bones = {pel};
         out.push_back(std::move(G));   // no children: one row is enough

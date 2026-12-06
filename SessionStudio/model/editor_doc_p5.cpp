@@ -248,10 +248,47 @@ bool EditorDoc::IkChain(int bone, int& upper, int& fore, int& hand) const {
     return upper >= 0 && fore >= 0 && hand >= 0 && skel_.parents[fore] == upper && skel_.parents[hand] == fore;
 }
 
+bool EditorDoc::SpineChain(int bone, std::vector<int>& chain, std::vector<float>& maxDeg, int& end) const {
+    chain.clear();
+    maxDeg.clear();
+    end = -1;
+    if (bone < 0 || bone >= BoneCount()) return false;
+    const std::string& n = skel_.names[bone];
+    const bool back = n.find("_Spine") != std::string::npos, head = n.find("_Neck") != std::string::npos || n.find("_Head") != std::string::npos;
+    if (!back && !head) return false;
+    int neck = -1, top = -1, s[3] = {-1, -1, -1};
+    for (int i = 0; i < BoneCount(); i++) {
+        if (skel_.names[i] == "AMXX_Neck") neck = i;
+        else if (skel_.names[i] == "AMXX_Head") top = i;
+        else for (int k = 0; k < 3; k++) if (skel_.names[i] == "AMXX_Spine" + std::to_string(k + 1)) s[k] = i;
+    }
+    if (back) {
+        // 2026-12-06 (owner: pulling the mid back must act on the lower back and the pelvis): the pelvis and the spine
+        // bones up to the picked one; the joint pulled is the next one up
+        int picked = -1;
+        for (int k = 0; k < 3; k++) if (s[k] == bone) picked = k;
+        if (picked < 0) return false;
+        if (PelvisBone() >= 0) { chain.push_back(PelvisBone()); maxDeg.push_back(30.f); }
+        for (int k = 0; k <= picked; k++) if (s[k] >= 0 && IsEditable(s[k])) { chain.push_back(s[k]); maxDeg.push_back(30.f); }
+        end = picked < 2 ? s[picked + 1] : neck;
+    } else if (neck >= 0 && top >= 0 && IsEditable(neck) && IsEditable(top)) {
+        chain = {neck, top};   // the head bone carries the bend on (it does not move its own joint)
+        maxDeg = {45.f, 30.f};
+        end = top;
+    }
+    return !chain.empty() && end >= 0;
+}
+
 IkJoint EditorDoc::IkHandle(int bone, int& root, int& upper, int& fore, int& end) const {
     root = upper = fore = end = -1;
     if (bone < 0 || bone >= BoneCount()) return IkJoint::None;
     const std::string& n = skel_.names[bone];
+    {
+        std::vector<int> chain;
+        std::vector<float> maxDeg;
+        int joint;
+        if (SpineChain(bone, chain, maxDeg, joint)) { end = joint; return IkJoint::Spine; }
+    }
     int chainBone = bone;
     const bool clav = n.find("Clavicle") != std::string::npos;
     if (clav) {   // clavicle: the arm chain on its side (its UpperArm child)
@@ -280,6 +317,16 @@ void EditorDoc::IkBegin(int bone, float t) {
     ikBaseHand_ = -1;
     ikKind_ = IkJoint::None;
     IkJoint kind = IkHandle(bone, r, u, f, h);
+    if (kind == IkJoint::Spine) {
+        std::vector<FTr> shown;
+        ComponentPose(t, shown, false, true);
+        ikBody_ = shown;
+        ikPendBase_ = pending_;
+        ikPelRot_ = clip_.pelvisRot;
+        ikBaseHand_ = h;
+        ikKind_ = kind;
+        return;
+    }
     if (kind == IkJoint::None) {   // compatibility: a chain bone without its own handle (e.g. thigh) -> the hand or the foot
         if (!IkChain(bone, u, f, h)) return;
         kind = IkJoint::End;
@@ -325,6 +372,64 @@ bool EditorDoc::IkMoveJoint(int bone, const float target[3], bool keepEnd, bool 
     if (kind == IkJoint::None) return false;
     if (kind == IkJoint::End) return IkMoveHand(h, target, 0.f, keepOrient, t);
     if (ikBaseHand_ != h || ikKind_ != kind) IkBegin(bone, t);   // no gesture running: the current pose is the base
+    if (kind == IkJoint::Spine) {
+        std::vector<int> chain;
+        std::vector<float> maxDeg;
+        int joint;
+        const int n = BoneCount();
+        if (!SpineChain(bone, chain, maxDeg, joint) || (int)ikBody_.size() != n) return false;
+        // from the pose of the gesture start each time (the result does not depend on the mouse path)
+        for (int b : chain) {
+            auto it = ikPendBase_.find(b);
+            if (it != ikPendBase_.end()) pending_[b] = it->second; else pending_.erase(b);
+        }
+        clip_.pelvisRot = ikPelRot_;
+        // 2026-12-06 (owner: the back came out all twisted, bone by bone solving): ONE turn, square to the line from the
+        // chain's base to the joint pulled, shared equally by the bones: a smooth bend, no twist of its own
+        const bool headToo = chain.size() > 1 && chain.back() == joint;
+        const size_t bend = headToo ? chain.size() - 1 : chain.size();
+        const FTr base = ikBody_[chain.front()];
+        float limit = 0.f;
+        for (size_t c = 0; c < bend; c++) limit += maxDeg[c];
+        std::vector<FTr> P;
+        std::vector<char> in(n);
+        Quat total = QIdent;
+        auto apply = [&]() {
+            P = ikBody_;
+            const Quat share = QSlerp(QIdent, total, 1.f / (float)bend);
+            for (size_t c = 0; c < bend; c++) {
+                const int b = chain[c];
+                std::fill(in.begin(), in.end(), (char)0);
+                in[b] = 1;
+                for (int i = b + 1; i < n; i++) if (skel_.parents[i] >= 0 && in[skel_.parents[i]]) in[i] = 1;
+                const FTr pivot = P[b];
+                for (int i = 0; i < n; i++) if (in[i]) P[i] = Carry(P[i], share, pivot);
+            }
+        };
+        for (int iter = 0; iter < 12; iter++) {
+            apply();
+            const float a[3] = {P[joint].px - base.px, P[joint].py - base.py, P[joint].pz - base.pz};
+            const float w[3] = {target[0] - base.px, target[1] - base.py, target[2] - base.pz};
+            total = QNorm(QMul(ShortestArc(a, w), total));
+            if (total.w < 0.f) total = Quat{-total.x, -total.y, -total.z, -total.w};
+            const float ang = 2.f * std::acos(std::min(1.f, total.w)) * 57.29578f;
+            if (ang > limit) total = QSlerp(QIdent, total, limit / ang);
+        }
+        apply();
+        if (headToo) {   // the head carries the neck's turn on by half
+            Quat half = QSlerp(QIdent, total, 0.5f);
+            const float ang = 2.f * std::acos(std::min(1.f, std::fabs(half.w))) * 57.29578f;
+            if (ang > maxDeg.back()) half = QSlerp(QIdent, half, maxDeg.back() / ang);
+            P[joint] = Carry(P[joint], half, P[joint]);
+        }
+        if (bend > 0 && chain.front() == PelvisBone()) PelvisRotBy(QSlerp(QIdent, total, 1.f / (float)bend), t);
+        for (int b : chain) {   // parents first
+            if (b == PelvisBone()) continue;
+            const int p = skel_.parents[b];
+            SetPending(b, QMul(QInv(p >= 0 ? TrQ(P[p]) : QIdent), TrQ(P[b])));
+        }
+        return true;
+    }
     const FTr& bp = ikBase_[0];
     const FTr& bu = ikBase_[1];
     const FTr& bf = ikBase_[2];
@@ -336,7 +441,9 @@ bool EditorDoc::IkMoveJoint(int bone, const float target[3], bool keepEnd, bool 
             float delta = SwivelToward(bu, bf, bh, target);
             float off[3] = {0.f, 0.f, 0.f};
             PelvisOffset(t, off);
-            if (IsLegBone(skel_.names[u]) && (off[0] != 0.f || off[1] != 0.f || off[2] != 0.f)) {
+            float rot[3];
+            PelvisRot(t, rot);
+            if (IsLegBone(skel_.names[u]) && (off[0] != 0.f || off[1] != 0.f || off[2] != 0.f || rot[0] != 0.f || rot[1] != 0.f || rot[2] != 0.f)) {
                 // 2026-12-06: the target is on the leg as shown (pelvis moved): the turn is read there, from where the
                 // gesture began
                 const std::map<int, Quat> kept = pending_;
@@ -425,7 +532,7 @@ std::vector<EditorDoc::KeyRow> EditorDoc::KeyRows(bool allEditable) const {
         rows.push_back(KeyRow{Short(name), {b}, b});
     }
     const int pel = PelvisBone();   // P6 lot 2: the pelvis offset keys
-    if (pel >= 0 && (!clip_.pelvis.empty() || allEditable)) rows.push_back(KeyRow{"Pelvis", {pel}, pel});
+    if (pel >= 0 && (!clip_.pelvis.empty() || !clip_.pelvisRot.empty() || allEditable)) rows.push_back(KeyRow{"Pelvis", {pel}, pel});
     return rows;
 }
 
@@ -510,6 +617,7 @@ void EditorDoc::RetargetVariant(const FigureVariant& v) {
         ComponentPose(0.f, cs, true);
         float hip[3];
         if (HipAxis(cs.data(), rig_, hip)) for (auto& k : c.pelvis) MirrorOffset(hip, k.v);
+        if (HipAxis(cs.data(), rig_, hip)) for (auto& k : c.pelvisRot) { MirrorOffset(hip, k.v); for (float& x : k.v) x = -x; }
         // 2026-12-05: the board feet (constants and keys) change side too
         if (rig_.Ok()) {
             BoardFeet m = MirrorBoardFeet(cs.data(), rig_, clip_.boardFeet);
@@ -579,7 +687,9 @@ bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, K
     feetOverride_ = nullptr;
     float off[3];
     PelvisOffset(at, off);
-    const bool moved = off[0] != 0.f || off[1] != 0.f || off[2] != 0.f;
+    float rot[3];
+    PelvisRot(at, rot);
+    const bool moved = off[0] != 0.f || off[1] != 0.f || off[2] != 0.f || rot[0] != 0.f || rot[1] != 0.f || rot[2] != 0.f;
     const int th = rig_.thigh[s], ca = rig_.calf[s], ft = rig_.foot[s], toe = rig_.toe[s];
     Quat qt = TrQ(seen[th]), qc = TrQ(seen[ca]);
     const Quat qf = TrQ(seen[ft]);
@@ -603,6 +713,7 @@ bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, K
             carry(th, ca, a);
             carry(ca, ft, b);
             ApplyPelvisOffset(p.data(), (int)p.size(), rig_, off);
+            ApplyPelvisRotation(p.data(), (int)p.size(), rig_, rot);
             const float x = p[ca].px - knee[0], y = p[ca].py - knee[1], z = p[ca].pz - knee[2];
             return x * x + y * y + z * z;
         };

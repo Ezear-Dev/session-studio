@@ -41,6 +41,38 @@ bool EditorDoc::PendingPelvis(float out[3]) const {
     return true;
 }
 
+// ------------------------------------------------------------------ pelvis rotation (2026-12-06)
+void EditorDoc::PelvisRot(float t, float out[3]) const {
+    EvalPelvis(clip_.pelvisRot, KeyTime(t), clip_.duration, LoopsInTime(), out);
+}
+
+bool EditorDoc::SetPelvisRot(const float rot[3], float t) {
+    if (PelvisBone() < 0 || !std::isfinite(rot[0] + rot[1] + rot[2])) return false;
+    if (!std::isfinite(t)) t = 0.f;
+    const float at = KeyTime(std::clamp(t, 0.f, clip_.duration));
+    if (LockedAt(at)) return false;
+    float v[3] = {rot[0], rot[1], rot[2]};
+    const float a = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (a > kPelvisRotMax) for (float& x : v) x *= kPelvisRotMax / a;
+    auto& keys = clip_.pelvisRot;
+    auto put = [&](float time, const float x[3]) {
+        for (auto& k : keys) if (std::fabs(k.t - time) < 1e-3f) { for (int i = 0; i < 3; i++) k.v[i] = x[i]; return; }
+        keys.push_back(PosKey{time, {x[0], x[1], x[2]}, true});
+        std::sort(keys.begin(), keys.end(), [](const PosKey& p, const PosKey& q) { return p.t < q.t; });
+    };
+    const float zero[3] = {0.f, 0.f, 0.f};
+    if (keys.empty() && autoStartKey && !IsHold() && at > 1e-3f) put(0.f, zero);   // the start keeps the game's pose
+    put(at, v);
+    return true;
+}
+
+bool EditorDoc::PelvisRotBy(Quat step, float t) {
+    float now[3], next[3];
+    PelvisRot(t, now);
+    QuatRotVec(QNorm(QMul(step, RotVecQuat(now))), next);
+    return SetPelvisRot(next, t);
+}
+
 // ------------------------------------------------------------------ the spine and the clavicle follow the hand
 bool EditorDoc::IkMoveHandBody(int handBone, const float target[3], bool keepHandWorld, float t) {
     int u, f, h;

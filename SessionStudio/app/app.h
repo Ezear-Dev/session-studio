@@ -230,6 +230,7 @@ private:
     float scanAge_ = 99.f;
 
     int sel_ = -1;
+    bool pelvisTurn_ = false;   // the pelvis picked: rings (turn) instead of arrows (move)
     int rollLock_ = 0;   // grind foot rings: 1 = this gesture turns, 2 = it rolls, 0 = not yet known
     OrbitCamera cam_;
     bool showFloor_ = false;           // redesign step 3 (user 2026-11-27): the floor at the game's height 0, View > Floor (ui.floor)

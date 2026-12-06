@@ -27,6 +27,13 @@ void MirrorOffset(const float axis[3], float v[3]);
 float PelvisReachScale(const FTr* cs, const PelvisRig& r, const float off[3]);
 // moves the pelvis by off (shortened to the legs' reach), feet kept. False if nothing was done (rig not Ok, offset ~0).
 bool ApplyPelvisOffset(FTr* cs, int n, const PelvisRig& r, const float off[3]);
+// 2026-12-06 (clip field "pelvisRot"): the pelvis and everything it carries turn about the pelvis, the feet kept (legs
+// re-solved). rot: rotation vector in component space (axis x degrees). Applied after the offset.
+bool ApplyPelvisRotation(FTr* cs, int n, const PelvisRig& r, const float rot[3]);
+constexpr float kPelvisRotMax = 60.f;
+// a rotation vector as a quaternion, and back
+Quat RotVecQuat(const float rot[3]);
+void QuatRotVec(Quat q, float rot[3]);
 // v0.32: each knee turns by kneeDeg[side] degrees about its hip -> ankle line (+ = away from the other leg); the foot
 // and its toes do not move at all. Only the thigh and the calf change. False if nothing was done.
 bool ApplyKneeOut(FTr* cs, const PelvisRig& r, const float kneeDeg[2]);

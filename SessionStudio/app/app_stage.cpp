@@ -32,6 +32,7 @@ void App::SelectLimb(int k) {
     if (k == 4) {
         if (doc_.PelvisBone() < 0) { Status("pelvis not found in the skeleton"); return; }
         sel_ = b;
+        pelvisTurn_ = false;   // 2026-12-06: picking the pelvis gives its arrows, as before; Rotate gives the rings
         Status("pelvis: drag the arrows to raise, lower or shift the body; the feet stay in place");
         return;
     }
@@ -103,16 +104,17 @@ void App::StageOverlays(const ImVec2& p0, const ImVec2& sz) {
         const bool boardLeg = bSide >= 0 && doc_.BoardLeg(sel_);   // v0.32: knee and foot of a grind
         const bool boardKnee = boardLeg && IsKneeBone(doc_.skeleton().names[sel_]);
         const bool ikHere = sel_ >= 0 && sel_ < n && !pelvisSel && (boardLeg || doc_.IkHandle(sel_, a, b2, c2, d2) != IkJoint::None);
-        if (ui::Toggle("Rotate##tool", !pelvisSel && !(ikMode_ && ikHere) && !boardKnee, pelvisSel || boardKnee)) { ikMode_ = false; if (pelvisSel) Status("the pelvis moves: pick another part to rotate"); }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Rotate (I toggles)\nRings around the bone: drag a ring to rotate the bone (and its children).");
+        if (ui::Toggle("Rotate##tool", pelvisSel ? pelvisTurn_ : !(ikMode_ && ikHere) && !boardKnee, boardKnee)) { ikMode_ = false; if (pelvisSel) pelvisTurn_ = true; }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Rotate (I toggles)\nRings around the bone: drag a ring to rotate the bone (and its children).\nOn the pelvis: turns it, the feet stay.");
         ImGui::SameLine();
-        if (ui::Toggle("Pull (IK)##tool", !pelvisSel && ikMode_ && ikHere, pelvisSel || (sel_ >= 0 && !ikHere))) {
+        if (ui::Toggle("Pull (IK)##tool", pelvisSel ? !pelvisTurn_ : ikMode_ && ikHere, !pelvisSel && sel_ >= 0 && !ikHere)) {
             ikMode_ = true;
-            if (sel_ >= 0 && !ikHere && !pelvisSel) Status("pull (IK): works on a hand, elbow, shoulder, foot or knee");
+            pelvisTurn_ = false;   // the pelvis: arrows again
+            if (sel_ >= 0 && !ikHere && !pelvisSel) Status("pull (IK): works on a hand, elbow, shoulder, foot, knee, the back, the neck or the head");
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pull (I toggles)\nArrows on the hand, elbow, shoulder, foot or knee:\ndrag them, the rest of the arm or leg follows.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pull (I toggles)\nArrows on the hand, elbow, shoulder, foot or knee: the rest of the arm or leg follows.\nOn the chest or the back: bend or straighten the back. On the neck or head: tilt them.\nOn the pelvis: arrows that move it, the feet stay (as Move).");
         ImGui::SameLine();
-        if (ui::Toggle("Move##tool", pelvisSel, !pelvisSel)) { if (!pelvisSel) SelectLimb(4); }
+        if (ui::Toggle("Move##tool", pelvisSel && !pelvisTurn_, !pelvisSel)) { pelvisTurn_ = false; if (!pelvisSel) SelectLimb(4); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Move the pelvis (key 5): raises, lowers or shifts the whole body; the feet stay in place.");
         VSep();
         const bool rotating = sel_ >= 0 && !pelvisSel && !(ikMode_ && ikHere) && !boardLeg;
@@ -237,7 +239,7 @@ void App::ToolInfo(std::string& what, std::string& tool, ImVec4& col) const {
     what.clear();
     for (int k = 0; k < kLimbs; k++) if (LimbBone(k) == sel_) what = kLimbLabel[k];
     if (what.empty()) what = BoneLabelUi(doc_.skeleton().names[sel_]);
-    if (sel_ == doc_.PelvisBone()) { tool = "Move (the feet stay)"; col = theme::AccentHi; return; }
+    if (sel_ == doc_.PelvisBone()) { tool = pelvisTurn_ ? "Turn (the feet stay)" : "Move (the feet stay)"; col = theme::AccentHi; return; }
     if (doc_.BoardFeetOn() && doc_.LegSide(sel_) >= 0) {   // v0.32
         const bool knee = IsKneeBone(doc_.skeleton().names[sel_]);
         tool = knee ? "Pull the knee (foot on the board)" : ikMode_ ? "Pull: slide the foot, vertical arrow = heel / toes" : "Turn the foot flat";
@@ -246,6 +248,12 @@ void App::ToolInfo(std::string& what, std::string& tool, ImVec4& col) const {
     }
     int a, b, c, d;
     const IkJoint j = ikMode_ ? doc_.IkHandle(sel_, a, b, c, d) : IkJoint::None;
+    if (j == IkJoint::Spine) {
+        const bool back = doc_.skeleton().names[sel_].find("Spine") != std::string::npos;
+        tool = back ? "Pull the back (bend / straighten)" : "Pull the head (neck and head)";
+        col = ImVec4(0.212f, 0.773f, 0.941f, 1.f);
+        return;
+    }
     if (j != IkJoint::None) {
         const bool leg = IsLegBone(doc_.skeleton().names[sel_]);
         tool = j == IkJoint::Mid ? (leg ? "Pull the knee (IK)" : "Pull the elbow (IK)") : j == IkJoint::Root ? "Pull the shoulder (IK)" : (leg ? "Pull the foot (IK)" : "Pull the hand (IK)");
@@ -266,6 +274,14 @@ void App::PelvisProps() {
     if (ImGui::IsItemActivated()) doc_.CheckpointState(before, "pelvis (keyboard)");
     ImGui::TextDisabled("offset X / Y / Z (cm, Z = up)");
     if (ImGui::Button("Reset to zero")) { doc_.Checkpoint("pelvis to zero"); const float z[3] = {0, 0, 0}; doc_.SetPendingPelvis(z); }
+    float rot[3];
+    doc_.PelvisRot(t_, rot);
+    const EditorDoc::State beforeRot = doc_.SaveState();
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::DragFloat3("##pelrot", rot, 0.3f, -kPelvisRotMax, kPelvisRotMax, "%.1f°")) doc_.SetPelvisRot(rot, t_);
+    if (ImGui::IsItemActivated()) doc_.CheckpointState(beforeRot, "pelvis turn (keyboard)");
+    ImGui::TextDisabled("turn about X / Y / Z (needs the mod v0.32)");
+    if (!doc_.clip().pelvisRot.empty() && ImGui::Button("No pelvis turn")) { doc_.Checkpoint("pelvis turn off"); doc_.clip().pelvisRot.clear(); }
     ImGui::TextWrapped("The upper body follows the pelvis. The feet stay in place: the legs bend or stretch.");
 }
 
@@ -726,7 +742,7 @@ void App::ViewPanel() {
     } else if (ikKind != IkJoint::None) {
         const int joint = ikKind == IkJoint::Mid ? ikF : ikKind == IkJoint::Root ? ikU : ikH;
         const bool leg = IsLegBone(s.names[sel_]);
-        const char* label = ikKind == IkJoint::Mid ? (leg ? "IK knee" : "IK elbow") : ikKind == IkJoint::Root ? "IK shoulder" : (leg ? "IK foot" : "IK hand");
+        const char* label = ikKind == IkJoint::Spine ? "IK spine" : ikKind == IkJoint::Mid ? (leg ? "IK knee" : "IK elbow") : ikKind == IkJoint::Root ? "IK shoulder" : (leg ? "IK foot" : "IK hand");
         ImGuizmo::SetOrthographic(false);
         ImGuizmo::SetDrawlist(dl);
         ImGuizmo::SetRect(p0.x, p0.y, sz.x, sz.y);
@@ -744,6 +760,21 @@ void App::ViewPanel() {
         if (!usingGizmo && dragCheckpointed_) doc_.IkEnd();
         ImVec2 a;
         if (P(dcsG[joint], a)) dl->AddCircle(a, 9.f, kColSel, 0, 2.f);
+    } else if (sel_ >= 0 && sel_ == doc_.PelvisBone() && pelvisTurn_) {   // 2026-12-06: turn the pelvis, the feet stay
+        ImGuizmo::SetOrthographic(false);
+        ImGuizmo::SetDrawlist(dl);
+        ImGuizmo::SetRect(p0.x, p0.y, sz.x, sz.y);
+        float view[16], proj[16], m[16];
+        cam_.View(view);
+        cam_.Proj(aspect, proj);
+        const FTr ring = Disp(FTr{0.f, 0.f, 0.f, 1.f, cs[sel_].px, cs[sel_].py, cs[sel_].pz, 0.f, 1.f, 1.f, 1.f, 0.f});
+        BoneMatrix(ring, m);
+        if (ImGuizmo::Manipulate(view, proj, ImGuizmo::ROTATE, ImGuizmo::WORLD, m)) {
+            if (!dragCheckpointed_) { doc_.Checkpoint("pelvis turn"); dragCheckpointed_ = true; }
+            Quat qd;
+            if (MatrixRotation(m, qd) && !doc_.PelvisRotBy(UndispQ(qd), t_)) Status("locked here: start and end follow the game's pose");
+        }
+        usingGizmo = ImGuizmo::IsUsing();
     } else if (sel_ >= 0 && sel_ == doc_.PelvisBone()) {   // P6 lot 2: move the pelvis, the feet stay
         ImGuizmo::SetOrthographic(false);
         ImGuizmo::SetDrawlist(dl);

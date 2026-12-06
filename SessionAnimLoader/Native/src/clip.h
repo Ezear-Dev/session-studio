@@ -71,6 +71,8 @@ struct Clip {
     // 2026-12-05 (boardFeet.left / right "keys", clips not held): a side's settings over time; with keys, they replace
     // the constant values of that side. [0] = left, [1] = right. feetA: knee, slide Y, slide Z; feetB: turn, lift, roll
     // (lists with the same times, so that they are read and edited like the pelvis keys)
+    // 2026-12-06: pelvis rotation keys ("pelvisRot"): rotation vector, component space, degrees
+    std::vector<PosKey> pelvisRot;
     std::vector<PosKey> feetA[2], feetB[2], feetC[2];   // feetB[2] = roll; feetC: attached 1 / free 0, -, -
 };
 inline bool HasFeetKeys(const Clip& c) { return !c.feetA[0].empty() || !c.feetA[1].empty(); }

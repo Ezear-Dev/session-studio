@@ -138,7 +138,7 @@ void EditorDoc::ClearFigure(const FigureVariant& v) {
 }
 
 void EditorDoc::SetClipForFigure() {
-    if (clip_.tracks.empty() && clip_.pelvis.empty() && !HasBoardFeet(clip_)) ApplyFigureDefaults(clip_, variant_);   // empty clip: move settings (name and file kept); a pelvis-only clip has keys
+    if (clip_.tracks.empty() && clip_.pelvis.empty() && clip_.pelvisRot.empty() && !HasBoardFeet(clip_)) ApplyFigureDefaults(clip_, variant_);   // empty clip: move settings (name and file kept); a pelvis-only clip has keys
     else if (VariantOfClip(clip_).state != variant_.state || Lower(VariantOfClip(clip_).trick) != Lower(variant_.trick)) {
         // another figure: the trigger follows it (stance and feet kept as they are)
         clip_.states = variant_.state;
@@ -216,7 +216,7 @@ bool EditorDoc::OpenClip(const std::string& json, const std::string& file, std::
 }
 
 std::string EditorDoc::SaveText(std::string& err) const {
-    if (clip_.tracks.empty() && clip_.pelvis.empty() && !HasBoardFeet(clip_)) { err = "the clip has no key: set at least one key (K) before saving"; return ""; }
+    if (clip_.tracks.empty() && clip_.pelvis.empty() && clip_.pelvisRot.empty() && !HasBoardFeet(clip_)) { err = "the clip has no key: set at least one key (K) before saving"; return ""; }
     Clip saved = clip_;
     if (IsTrickClip()) {
         saved.loop = false; saved.drive = Drive::Time;   // a trick never loops, driven by time
@@ -258,6 +258,7 @@ const Track* EditorDoc::TrackOf(int bone) const {
 std::vector<std::vector<PosKey>*> EditorDoc::PosLists(int bone) {
     std::vector<std::vector<PosKey>*> out;
     if ((bone < 0 || bone == PelvisBone()) && !clip_.pelvis.empty()) out.push_back(&clip_.pelvis);
+    if ((bone < 0 || bone == PelvisBone()) && !clip_.pelvisRot.empty()) out.push_back(&clip_.pelvisRot);
     const int side = bone < 0 ? -1 : LegSide(bone);
     for (int s = 0; s < 2; s++)
         if ((bone < 0 || side == s) && !clip_.feetA[s].empty()) { out.push_back(&clip_.feetA[s]); out.push_back(&clip_.feetB[s]); out.push_back(&clip_.feetC[s]); }
@@ -421,6 +422,9 @@ void EditorDoc::ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool r
         float off[3];
         PelvisOffset(t, off);
         ApplyPelvisOffset(out.data(), n, rig_, off);
+        float rot[3];
+        PelvisRot(t, rot);
+        ApplyPelvisRotation(out.data(), n, rig_, rot);
         BoardPose deck;   // v0.32 (same code as the player): the recorded deck, as the game's in game
         const BoardFeet f = feetOverride_ ? *feetOverride_ : FeetAt(t);
         const bool hasDeck = f.snap && BoardAt(t, deck);   // "Feet snap the board" off: no deck
@@ -728,6 +732,11 @@ void EditorDoc::SetHold(bool on, float t) {
             std::vector<PosKey> keep{p};
             if (HasDismount()) for (auto& k : clip_.pelvis) if (k.t >= LoopLength(clip_) - kKeyEps) keep.push_back(k);
             clip_.pelvis = std::move(keep);
+        }
+        if (!clip_.pelvisRot.empty()) {
+            PosKey p{0.f, {0, 0, 0}, true};
+            EvalPelvis(clip_.pelvisRot, kt, clip_.duration, lp, p.v);
+            clip_.pelvisRot = {p};
         }
         if (HasFeetKeys(clip_)) {   // the values seen there become the constant ones
             clip_.boardFeet = EvalBoardFeet(clip_, kt, lp);

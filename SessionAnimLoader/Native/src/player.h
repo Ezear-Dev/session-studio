@@ -133,6 +133,7 @@ private:
         Quat key[kMaxBones];
         float pel[3];              // P6 lot 2: pelvis offset of the clip (as written, mirrored when applied)
         bool hasPel;
+        float pelRot[3];           // 2026-12-06: pelvis rotation (rotation vector)
         BoardFeet feet;            // v0.32: the clip's boardFeet, as written (kept when frozen)
         Mode mode;
         // 2026-11-26 multiplayer

@@ -40,7 +40,8 @@ std::string BoneLabel(const std::string& name);
 bool LandingCoversAllVariants(const Clip& trick, const std::vector<const Clip*>& clips, std::string& missing);
 
 // IK handle: hand or foot, elbow or knee, shoulder
-enum class IkJoint { None, End, Mid, Root };
+// Spine (2026-12-06): the back (Spine1-3, the neck base is pulled) or the neck and head (the head is pulled)
+enum class IkJoint { None, End, Mid, Root, Spine };
 
 class EditorDoc {
 public:
@@ -181,6 +182,8 @@ public:
     // IK handle of the selected bone (hand/fingers, foot/toes -> End; Forearm, Calf -> Mid; UpperArm, Clavicle -> Root;
     // the rest, and any locked bone -> None). Chain root (clavicle, -1 except Root) -> upper -> fore -> end.
     IkJoint IkHandle(int bone, int& root, int& upper, int& fore, int& end) const;
+    // the bones a Spine handle turns (pelvis side first), with the most each may turn, and the joint pulled
+    bool SpineChain(int bone, std::vector<int>& chain, std::vector<float>& maxDeg, int& end) const;
     // a gesture on the handle of bone (same cycle as IkMoveHand). keepEndInPlace: the hand/foot stays in place;
     // keepEndOrientation: it keeps its orientation (component space). false if impossible (nothing becomes pending).
     bool IkMoveJoint(int bone, const float target[3], bool keepEndInPlace, bool keepEndOrientation, float t);
@@ -190,6 +193,11 @@ public:
 
     // P6 lot 2: pelvis offset (cm, UE component space): the pelvis and the upper body move, the feet stay (legs re-solved)
     int PelvisBone() const { return rig_.Ok() ? rig_.pelvis : -1; }
+    // 2026-12-06: pelvis rotation (rotation vector, degrees), written straight into the clip's keys (one key at 0 when
+    // held). false: no pelvis, or a locked instant. PelvisRotBy turns by one more step (component space)
+    void PelvisRot(float t, float out[3]) const;
+    bool SetPelvisRot(const float rot[3], float t);
+    bool PelvisRotBy(Quat step, float t);
     void PelvisOffset(float t, float out[3]) const;        // pending offset, else the clip's pelvis keys at t
     bool SetPendingPelvis(const float v[3]);               // false without a pelvis rig
     bool PendingPelvis(float out[3]) const;
@@ -418,6 +426,7 @@ private:
     mutable const BoardFeet* feetOverride_ = nullptr;   // v0.32: ComponentPose with these feet (a handle's base pose)
     bool pelPending_ = false;
     float pel_[3] = {0, 0, 0};
+    std::vector<PosKey> ikPelRot_;       // 2026-12-06: the pelvis rotation keys when a back gesture began
     std::vector<FTr> ikBody_;             // P6 lot 2: whole pose at the start of an arm gesture (spine follow)
     std::map<int, Quat> ikPendBase_;      // P6 lot 2: pending changes at the start of that gesture
     float simRatio_ = 0.5f;

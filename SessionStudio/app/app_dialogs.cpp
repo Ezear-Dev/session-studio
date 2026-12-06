@@ -408,7 +408,8 @@ void App::Shortcuts() {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !keySel_.empty()) keySel_.clear();
     for (int k = 0; k < kLimbs; k++)   // P6 lot 2: limbs
         if (!ctrl && (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + k), false) || ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_Keypad1 + k), false))) SelectLimb(k);
-    if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_I, false)) { ikMode_ = !ikMode_; Status(ikMode_ ? "IK mode: pull a hand, elbow, shoulder, foot or knee" : "bone by bone rotation mode"); }
+    if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_I, false) && sel_ >= 0 && sel_ == doc_.PelvisBone()) { pelvisTurn_ = !pelvisTurn_; Status(pelvisTurn_ ? "pelvis: rings turn it" : "pelvis: arrows move it"); }
+    else if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_I, false)) { ikMode_ = !ikMode_; Status(ikMode_ ? "IK mode: pull a hand, elbow, shoulder, foot or knee" : "bone by bone rotation mode"); }
     if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_Space, false) && doc_.EffectiveDrive() != Drive::ManualRatio) { if (playing_) playing_ = false; else Request(Ask::Play); }
     if (!ctrl && ImGui::IsKeyPressed(ImGuiKey_L, false) && !doc_.LoopsInTime()) {   // 2026-11-25: editor loop
         loopPreview_ = !loopPreview_;

@@ -51,7 +51,7 @@ TEST(p5c_handle_mapping) {
     // legs: locked outside a Kickflip clip
     CHECK(d.IkHandle(JIdx("AMXX_L_Calf"), r, u, f, e) == IkJoint::None);
     CHECK(d.IkHandle(JIdx("AMXX_L_Foot"), r, u, f, e) == IkJoint::None);
-    CHECK(d.IkHandle(JIdx("AMXX_Head"), r, u, f, e) == IkJoint::None);
+    CHECK(d.IkHandle(JIdx("AMXX_Head"), r, u, f, e) == IkJoint::Spine);
     EditorDoc k = JDoc(FIG_Kickflip, "Kickflip", true);
     CHECK(k.IkHandle(JIdx("AMXX_L_Foot"), r, u, f, e) == IkJoint::End && e == JIdx("AMXX_L_Foot"));
     CHECK(k.IkHandle(JIdx("AMXX_L_Calf"), r, u, f, e) == IkJoint::Mid && u == JIdx("AMXX_L_Thigh"));

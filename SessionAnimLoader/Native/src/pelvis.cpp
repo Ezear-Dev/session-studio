@@ -573,6 +573,51 @@ bool ApplyPelvisOffset(FTr* cs, int n, const PelvisRig& r, const float offIn[3])
     return true;
 }
 
+Quat RotVecQuat(const float rot[3]) {
+    const float a = Len3(rot);
+    if (!(a > 1e-4f) || !std::isfinite(a)) return QIdent;
+    const float axis[3] = {rot[0] / a, rot[1] / a, rot[2] / a};
+    return AxisAngle(axis, a);
+}
+
+void QuatRotVec(Quat q, float rot[3]) {
+    q = QNorm(q);
+    if (q.w < 0.f) q = Quat{-q.x, -q.y, -q.z, -q.w};
+    const float s = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z);
+    const float k = s > 1e-6f ? 2.f * std::atan2(s, q.w) * 57.29578f / s : 0.f;
+    rot[0] = q.x * k; rot[1] = q.y * k; rot[2] = q.z * k;
+}
+
+bool ApplyPelvisRotation(FTr* cs, int n, const PelvisRig& r, const float rot[3]) {
+    if (!cs || !r.Ok() || (int)r.moves.size() != n) return false;
+    const float a = Len3(rot);
+    if (!(a > 1e-3f) || !std::isfinite(a)) return false;
+    const Quat q = RotVecQuat(rot);
+    const float o[3] = {cs[r.pelvis].px, cs[r.pelvis].py, cs[r.pelvis].pz};
+    float fPos[2][3];
+    for (int s = 0; s < 2; s++) { const FTr& F = cs[r.foot[s]]; fPos[s][0] = F.px; fPos[s][1] = F.py; fPos[s][2] = F.pz; }
+    auto turned = [&](const float p[3], float out[3]) {
+        float v[3] = {p[0] - o[0], p[1] - o[1], p[2] - o[2]};
+        QRotVec(q, v[0], v[1], v[2]);
+        for (int k = 0; k < 3; k++) out[k] = o[k] + v[k];
+    };
+    for (int i = 0; i < n; i++) {
+        if (!r.moves[i]) continue;
+        const float p[3] = {cs[i].px, cs[i].py, cs[i].pz};
+        float m[3];
+        turned(p, m);
+        cs[i].px = m[0]; cs[i].py = m[1]; cs[i].pz = m[2];
+        const Quat nq = QNorm(QMul(q, TrQ(cs[i])));
+        cs[i].qx = nq.x; cs[i].qy = nq.y; cs[i].qz = nq.z; cs[i].qw = nq.w;
+    }
+    for (int s = 0; s < 2; s++) {   // the foot keeps its place and orientation
+        float Fc[3];
+        turned(fPos[s], Fc);
+        SolveLeg(cs, n, r, s, Fc, fPos[s]);
+    }
+    return true;
+}
+
 bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, const BoardPose* board, FeetProbe* probe, SoleTilt tilt) {
     const bool flat = tilt == SoleTilt::FlatOnDeck;
     if (!cs || !r.Ok() || (int)r.footSide.size() != n) return false;

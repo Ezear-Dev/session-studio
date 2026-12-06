@@ -208,6 +208,7 @@ void Player::StartLayer(const Clip* c, bool mirrored, uint64_t mirrorStamp, bool
     L.nKeys = 0;
     L.hasPel = false;
     L.pel[0] = L.pel[1] = L.pel[2] = 0.f;
+    L.pelRot[0] = L.pelRot[1] = L.pelRot[2] = 0.f;
     L.feet = BoardFeet{};
     L.mode = c->mode;
     L.netId = c->netId; L.netHash = c->netHash;
@@ -249,8 +250,8 @@ void Player::EvalLayer(Layer& L, const GameState& gs) {
         L.key[L.nKeys] = k;
         L.nKeys++;
     }
-    L.hasPel = !c->pelvis.empty();   // P6 lot 2
-    if (L.hasPel) EvalClipPelvis(*c, t, loop, L.pel);
+    L.hasPel = !c->pelvis.empty() || !c->pelvisRot.empty();   // P6 lot 2; 2026-12-06 rotation
+    if (L.hasPel) { EvalClipPelvis(*c, t, loop, L.pel); EvalPelvis(c->pelvisRot, t, c->duration, loop, L.pelRot); }
     L.feet = EvalBoardFeet(*c, t, loop);   // v0.32 (keyed over time: 2026-12-05)
 }
 
@@ -456,6 +457,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
     // P6 lot 2: pelvis offset of the layers (component space); a mirrored clip flips it along the hip axis
     float pelOff[3] = {0.f, 0.f, 0.f};
     bool anyPel = false;
+    float pelRot[3] = {0.f, 0.f, 0.f};
     float hip[3] = {0.f, 1.f, 0.f};
     const bool haveHip = rig_.Ok() && HipAxis(cs, rig_, hip);
     BoardFeet feet;   // v0.32: boardFeet of the layers, weighted, on the skater's own legs
@@ -471,6 +473,9 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             float v[3] = {L.pel[0], L.pel[1], L.pel[2]};
             if (L.mirrored && haveHip) MirrorOffset(hip, v);
             for (int k = 0; k < 3; k++) pelOff[k] += v[k] * lw;
+            float a[3] = {L.pelRot[0], L.pelRot[1], L.pelRot[2]};
+            if (L.mirrored && haveHip) { MirrorOffset(hip, a); for (float& x : a) x = -x; }   // a rotation mirrors the other way
+            for (int k = 0; k < 3; k++) pelRot[k] += a[k] * lw;
             anyPel = true;
         }
         if (L.feet.Any() && rig_.Ok()) {   // a mirrored clip: its left leg is our right one (measured on this pose)
@@ -573,7 +578,9 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
         if (dirty_[i]) count++;
     }
     ToComponent(cs, parent_, n_, local_, outP_, dirty_);
-    if (anyPel && ApplyPelvisOffset(cs, n_, rig_, pelOff)) {
+    bool pelMoved = anyPel && ApplyPelvisOffset(cs, n_, rig_, pelOff);
+    if (anyPel && ApplyPelvisRotation(cs, n_, rig_, pelRot)) pelMoved = true;
+    if (pelMoved) {
         // our locals follow (PostApply replays the legs from them)
         const int bones[7] = {rig_.pelvis, rig_.thigh[0], rig_.calf[0], rig_.foot[0], rig_.thigh[1], rig_.calf[1], rig_.foot[1]};
         for (int b : bones) {

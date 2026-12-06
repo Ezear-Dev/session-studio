@@ -223,9 +223,29 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
             c.pelvis.push_back(pk);
         }
     }
+    if (const JValue* pr = root.get("pelvisRot")) {   // 2026-12-06
+        if (pr->t != JValue::Arr) return Fail(err, "pelvisRot: a list of keys is expected");
+        for (size_t i = 0; i < pr->a.size(); i++) {
+            const std::string field = "pelvisRot[" + std::to_string(i) + "]";
+            const JValue& k = pr->a[i];
+            if (k.t != JValue::Obj) return Fail(err, field + ": object expected");
+            const JValue* t = k.get("t");
+            if (!t || t->t != JValue::Num || !Finite(t->n) || t->n < 0 || (float)t->n > c.duration) return Fail(err, field + ".t: a time in [0, duration] expected");
+            double v[3];
+            if (!NumArray(k.get("rot"), 3, v, err, field + ".rot")) return false;
+            for (double x : v) if (std::fabs(x) > 180.0) return Fail(err, field + ".rot: degrees in [-180, 180] expected");
+            std::string interp;
+            if (!OptStr(&k, "interp", "smooth", interp, err, field + ".interp")) return false;
+            if (interp != "smooth" && interp != "linear" && interp != "step") return Fail(err, field + ".interp: 'smooth', 'linear' or 'step' expected");
+            PosKey pk{(float)t->n, {(float)v[0], (float)v[1], (float)v[2]}, interp == "smooth"};
+            pk.step = interp == "step";
+            if (!c.pelvisRot.empty() && !(pk.t > c.pelvisRot.back().t)) return Fail(err, field + ".t: t values must be strictly increasing");
+            c.pelvisRot.push_back(pk);
+        }
+    }
     const JValue* tracks = root.get("tracks");
     if (tracks && tracks->t != JValue::Obj) return Fail(err, "tracks: object expected");
-    if ((!tracks || tracks->o.empty()) && c.pelvis.empty() && !root.get("boardFeet")) return Fail(err, "tracks: at least one track is expected");
+    if ((!tracks || tracks->o.empty()) && c.pelvis.empty() && c.pelvisRot.empty() && !root.get("boardFeet")) return Fail(err, "tracks: at least one track is expected");
     if (tracks) for (auto& kv : tracks->o) {
         const std::string field = "tracks." + kv.first;
         if (kv.second.t != JValue::Arr || kv.second.a.empty()) return Fail(err, field + ": a non-empty list of keys is expected");
@@ -323,7 +343,7 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
         }
     }
     // unknown root fields: kept as they are (the editor writes them back on save)
-    static const char* kKnown[] = {"format", "version", "name", "enabled", "mirrorForGoofy", "trigger", "play", "blend", "mode", "tracks", "weights", "pelvis", "link", "boardFeet"};
+    static const char* kKnown[] = {"format", "version", "name", "enabled", "mirrorForGoofy", "trigger", "play", "blend", "mode", "tracks", "weights", "pelvis", "pelvisRot", "link", "boardFeet"};
     for (auto& kv : root.o) {
         bool known = false;
         for (const char* k : kKnown) if (kv.first == k) { known = true; break; }
@@ -417,6 +437,19 @@ std::string ClipToJson(const Clip& c) {
             pel.a.push_back(std::move(key));
         }
         JPut(root, "pelvis", std::move(pel));
+    }
+    if (!c.pelvisRot.empty()) {
+        JValue pr = JArr();
+        for (auto& k : c.pelvisRot) {
+            JValue key = JObj();
+            JPut(key, "t", JNum(k.t));
+            JValue v = JArr();
+            for (float x : k.v) v.a.push_back(JNum(x));
+            JPut(key, "rot", std::move(v));
+            JPut(key, "interp", JStr(k.step ? "step" : k.smooth ? "smooth" : "linear"));
+            pr.a.push_back(std::move(key));
+        }
+        JPut(root, "pelvisRot", std::move(pr));
     }
     // v0.32: written only when used, so older files stay byte for byte the same. "snap": false alone counts: the editor
     // reads from it that the legs of this grind clip are posed freely
