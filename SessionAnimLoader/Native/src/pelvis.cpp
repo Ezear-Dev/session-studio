@@ -632,8 +632,22 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
         const float roll = std::isfinite(f.roll[s]) ? std::max(-kFootRollMax, std::min(kFootRollMax, f.roll[s])) : 0.f;
         const float on = std::isfinite(f.on[s]) ? std::max(0.f, std::min(1.f, f.on[s])) : 1.f;
         if (!f.Side(s)) continue;
-        std::vector<FTr> before;   // the pose given (a foot attached only partly goes back toward it)
-        if (on < 0.999f) before.assign(cs, cs + n);
+        // a foot attached only partly goes back toward the pose given: its leg bones, each in its parent's frame, kept in
+        // fixed buffers (this runs in the pose hook: no allocation)
+        constexpr int kLegBones = 16;
+        struct Local { int i, p; Quat q; float off[3]; } before[kLegBones];
+        int nLeg = 0;
+        auto localOf = [&](int i, int p) {
+            Local l{i, p, QMul(QInv(TrQ(cs[p])), TrQ(cs[i])), {cs[i].px - cs[p].px, cs[i].py - cs[p].py, cs[i].pz - cs[p].pz}};
+            QRotVec(QInv(TrQ(cs[p])), l.off[0], l.off[1], l.off[2]);
+            return l;
+        };
+        if (on < 0.999f) {   // parents first: the leg, then the toes
+            before[nLeg++] = localOf(r.thigh[s], r.pelvis);
+            before[nLeg++] = localOf(r.calf[s], r.thigh[s]);
+            before[nLeg++] = localOf(r.foot[s], r.calf[s]);
+            for (int i = 0; i < n && nLeg < kLegBones; i++) if (r.footSide[i] == s && i != r.foot[s]) before[nLeg++] = localOf(i, r.foot[s]);
+        }
         const FTr& Fb = cs[r.foot[s]];
         if (roll != 0.f && r.toe[s] >= 0) {   // the foot rolls about ankle -> toe: the ankle does not move
             float a[3] = {cs[r.toe[s]].px - Fb.px, cs[r.toe[s]].py - Fb.py, cs[r.toe[s]].pz - Fb.pz};
@@ -737,24 +751,16 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
         if (on < 0.999f) {   // on the way between free and attached
             // down the chain, each bone in its parent's frame (as Player::BlendLegsToward: blending the positions
             // themselves cuts the arcs and shortens the leg)
-            const std::vector<FTr> placed(cs, cs + n);
-            auto blend = [&](int i, int p) {
-                auto local = [&](const std::vector<FTr>& pose, float off[3]) {
-                    off[0] = pose[i].px - pose[p].px; off[1] = pose[i].py - pose[p].py; off[2] = pose[i].pz - pose[p].pz;
-                    QRotVec(QInv(TrQ(pose[p])), off[0], off[1], off[2]);
-                    return QMul(QInv(TrQ(pose[p])), TrQ(pose[i]));
-                };
-                float a[3], b[3];
-                const Quat qa = local(before, a), qb = local(placed, b);
-                float o[3] = {a[0] + (b[0] - a[0]) * on, a[1] + (b[1] - a[1]) * on, a[2] + (b[2] - a[2]) * on};
+            Local placed[kLegBones];
+            for (int k = 0; k < nLeg; k++) placed[k] = localOf(before[k].i, before[k].p);   // all read before any is rebuilt
+            for (int k = 0; k < nLeg; k++) {
+                const Local &a = before[k], &b = placed[k];
+                const int i = a.i, p = a.p;
+                float o[3] = {a.off[0] + (b.off[0] - a.off[0]) * on, a.off[1] + (b.off[1] - a.off[1]) * on, a.off[2] + (b.off[2] - a.off[2]) * on};
                 QRotVec(TrQ(cs[p]), o[0], o[1], o[2]);
                 cs[i].px = cs[p].px + o[0]; cs[i].py = cs[p].py + o[1]; cs[i].pz = cs[p].pz + o[2];
-                SetQ(cs[i], QNorm(QMul(TrQ(cs[p]), QSlerp(qa, qb, on))));
-            };
-            blend(r.thigh[s], r.pelvis);
-            blend(r.calf[s], r.thigh[s]);
-            blend(r.foot[s], r.calf[s]);
-            for (int i = 0; i < n; i++) if (r.footSide[i] == s && i != r.foot[s]) blend(i, r.foot[s]);   // the toes
+                SetQ(cs[i], QNorm(QMul(TrQ(cs[p]), QSlerp(a.q, b.q, on))));
+            }
         }
         done = true;
         if (probe && board && shoe) {

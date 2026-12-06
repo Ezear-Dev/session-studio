@@ -231,7 +231,7 @@ void App::InspectorBoardFeet() {
     bool changed = HasBoardFeet(doc_.clip());
     for (auto& tr : doc_.clip().tracks) changed = changed || IsLegBone(tr.bone);
     if (changed && ImGui::SmallButton("Back to the game's feet")) doc_.ResetFeet();
-    ImGui::TextDisabled("%s", "Needs the mod v0.32.");
+    ImGui::TextDisabled("%s", "Needs the mod built 2026-12-06 or later.");
     ImGui::Spacing();
 }
 

@@ -404,6 +404,23 @@ void EditorDoc::OriginPose(float tOrigin, std::vector<FTr>& out) const {
     ToComponent(out.data(), skel_.parents.data(), n, lq.data(), (const float (*)[3])lp.data(), (const bool*)dirty.data());
 }
 
+void EditorDoc::RingPose(float t, std::vector<FTr>& out, bool raw) const {
+    ComponentPose(t, out, false, raw, false);
+    float rot[3];
+    PelvisRot(t, rot);
+    const Quat q = RotVecQuat(rot);
+    if (!rig_.Ok() || (int)out.size() != (int)rig_.moves.size()) return;
+    const FTr o = out[rig_.pelvis];
+    for (size_t i = 0; i < out.size(); i++) {
+        if (!rig_.moves[i] || leg_[i]) continue;   // the legs are posed before the pelvis moves (feet kept)
+        float v[3] = {out[i].px - o.px, out[i].py - o.py, out[i].pz - o.pz};
+        QRotVec(q, v[0], v[1], v[2]);
+        out[i].px = o.px + v[0]; out[i].py = o.py + v[1]; out[i].pz = o.pz + v[2];
+        const Quat nq = QNorm(QMul(q, TrQ(out[i])));
+        out[i].qx = nq.x; out[i].qy = nq.y; out[i].qz = nq.z; out[i].qw = nq.w;
+    }
+}
+
 void EditorDoc::ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool raw, bool pelvis) const {
     const int n = BoneCount();
     out.assign(n, FTr{0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 0});
@@ -553,6 +570,7 @@ void EditorDoc::CommitKey(float t) {
     bool legKeyed[2] = {false, false};
     for (auto& kv : pending_) if (LegSide(kv.first) >= 0) legKeyed[LegSide(kv.first)] = true;
     pending_.clear();
+    rotPending_ = false;
     for (int s = 0; s < 2; s++) if (legKeyed[s] && footMoved[s]) TryAttach(s, tPose);
 }
 
@@ -655,6 +673,7 @@ void EditorDoc::Restore(Snap& s) {
     clip_.link = link;
     pending_ = std::move(s.pending);
     pelPending_ = s.pelPending;
+    rotPending_ = false;   // the clip itself is restored
     for (int k = 0; k < 3; k++) pel_[k] = s.pel[k];
 }
 
@@ -754,12 +773,15 @@ void EditorDoc::SetHold(bool on, float t) {
             clip_.pelvisRot = {p};
         }
         if (HasFeetKeys(clip_)) {   // the values seen there become the constant ones
-            clip_.boardFeet = EvalBoardFeet(clip_, kt, lp);
+            const BoardFeet seen = EvalBoardFeet(clip_, kt, lp);
             BoardFeet& b = clip_.boardFeet;
             for (int s = 0; s < 2; s++) {
+                if (clip_.feetA[s].empty()) continue;   // a side without keys keeps its constants (and "attached")
+                b.knee[s] = seen.knee[s]; b.turn[s] = seen.turn[s]; b.lift[s] = seen.lift[s]; b.roll[s] = seen.roll[s];
+                b.slide[s][0] = seen.slide[s][0]; b.slide[s][1] = seen.slide[s][1]; b.on[s] = seen.on[s];
                 if (b.on[s] < 0.5f) b.knee[s] = b.turn[s] = b.lift[s] = b.roll[s] = b.slide[s][0] = b.slide[s][1] = 0.f;
                 // attached with every value at zero: said, else it would read as the game's untouched foot
-                b.placed[s] = b.on[s] >= 0.5f && !clip_.feetA[s].empty() && b.knee[s] == 0.f && b.turn[s] == 0.f && b.lift[s] == 0.f &&
+                b.placed[s] = b.on[s] >= 0.5f && b.knee[s] == 0.f && b.turn[s] == 0.f && b.lift[s] == 0.f &&
                               b.roll[s] == 0.f && b.slide[s][0] == 0.f && b.slide[s][1] == 0.f;
                 b.on[s] = 1.f;
             }

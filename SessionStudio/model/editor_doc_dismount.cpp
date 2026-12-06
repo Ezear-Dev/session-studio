@@ -59,7 +59,8 @@ bool EditorDoc::SetDismountPart(bool on, float len) {
         for (auto& tr : clip_.tracks)
             tr.keys.erase(std::remove_if(tr.keys.begin(), tr.keys.end(), [&](const Key& k) { return k.t >= loopLen - kEps; }), tr.keys.end());
         clip_.tracks.erase(std::remove_if(clip_.tracks.begin(), clip_.tracks.end(), [](const Track& t) { return t.keys.empty(); }), clip_.tracks.end());
-        clip_.pelvis.erase(std::remove_if(clip_.pelvis.begin(), clip_.pelvis.end(), [&](const PosKey& k) { return k.t >= loopLen - kEps; }), clip_.pelvis.end());
+        for (auto* list : {&clip_.pelvis, &clip_.pelvisRot})
+            list->erase(std::remove_if(list->begin(), list->end(), [&](const PosKey& k) { return k.t >= loopLen - kEps; }), list->end());
         clip_.duration = loopLen;
         clip_.dismount = 0.f;
         return true;
@@ -72,8 +73,10 @@ bool EditorDoc::SetDismountPart(bool on, float len) {
             for (auto& k : tr.keys) if (std::fabs(k.t - oldEnd) < kEps) k.t = newEnd;
             tr.keys.erase(std::remove_if(tr.keys.begin(), tr.keys.end(), [&](const Key& k) { return k.t > newEnd + kEps; }), tr.keys.end());
         }
-        for (auto& k : clip_.pelvis) if (std::fabs(k.t - oldEnd) < kEps) k.t = newEnd;
-        clip_.pelvis.erase(std::remove_if(clip_.pelvis.begin(), clip_.pelvis.end(), [&](const PosKey& k) { return k.t > newEnd + kEps; }), clip_.pelvis.end());
+        for (auto* list : {&clip_.pelvis, &clip_.pelvisRot}) {
+            for (auto& k : *list) if (std::fabs(k.t - oldEnd) < kEps) k.t = newEnd;
+            list->erase(std::remove_if(list->begin(), list->end(), [&](const PosKey& k) { return k.t > newEnd + kEps; }), list->end());
+        }
         clip_.duration = newEnd;
         clip_.dismount = l;
         return true;
@@ -87,6 +90,9 @@ bool EditorDoc::SetDismountPart(bool on, float len) {
     float pel0[3] = {0, 0, 0};
     const bool hasPel = !clip_.pelvis.empty();
     if (hasPel) EvalClipPelvis(clip_, 0.f, lp, pel0);
+    float rot0[3] = {0, 0, 0};
+    const bool hasRot = !clip_.pelvisRot.empty();
+    if (hasRot) EvalPelvis(clip_.pelvisRot, 0.f, loopLen, lp, rot0);
     clip_.duration = loopLen + l;
     clip_.dismount = l;
     const float end = clip_.duration;
@@ -104,6 +110,11 @@ bool EditorDoc::SetDismountPart(bool on, float len) {
         clip_.pelvis.push_back(PosKey{loopLen, {pel0[0], pel0[1], pel0[2]}, true});
         clip_.pelvis.push_back(PosKey{end, {0, 0, 0}, true});
         std::sort(clip_.pelvis.begin(), clip_.pelvis.end(), [](const PosKey& a, const PosKey& b) { return a.t < b.t; });
+    }
+    if (hasRot) {
+        clip_.pelvisRot.push_back(PosKey{loopLen, {rot0[0], rot0[1], rot0[2]}, true});
+        clip_.pelvisRot.push_back(PosKey{end, {0, 0, 0}, true});
+        std::sort(clip_.pelvisRot.begin(), clip_.pelvisRot.end(), [](const PosKey& a, const PosKey& b) { return a.t < b.t; });
     }
     return true;
 }

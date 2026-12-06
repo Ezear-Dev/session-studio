@@ -97,6 +97,7 @@ inline float LoopLength(const Clip& c) { return c.dismount > 0.f && c.dismount <
 // loop), t >= LoopLength -> the dismount part (its own keys, played once). Without a dismount part: EvalTrack / EvalPelvis.
 Quat EvalClipTrack(const Clip& c, const Track& tr, float t, bool loop);
 void EvalClipPelvis(const Clip& c, float t, bool loop, float out[3]);
+void EvalClipPelvisRot(const Clip& c, float t, bool loop, float out[3]);
 // Local rotation of the track at time t (seconds in the clip).
 Quat EvalTrack(const Track& tr, float t, float duration, bool loop);
 // P6 lot 2: pelvis offset at t (0 0 0 without keys); same spline as EvalTrack

@@ -43,7 +43,7 @@ bool EditorDoc::PendingPelvis(float out[3]) const {
 
 // ------------------------------------------------------------------ pelvis rotation (2026-12-06)
 void EditorDoc::PelvisRot(float t, float out[3]) const {
-    EvalPelvis(clip_.pelvisRot, KeyTime(t), clip_.duration, LoopsInTime(), out);
+    EvalClipPelvisRot(clip_, KeyTime(t), LoopsInTime(), out);
 }
 
 bool EditorDoc::SetPelvisRot(const float rot[3], float t) {

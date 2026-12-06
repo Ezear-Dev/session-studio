@@ -697,15 +697,18 @@ BoardFeet EvalBoardFeet(const Clip& c, float t, bool loop) {
     }
     return f;
 }
-void EvalClipPelvis(const Clip& c, float t, bool loop, float out[3]) {
-    if (!(c.dismount > 0.f) || c.dismount >= c.duration) { EvalPelvis(c.pelvis, t, c.duration, loop, out); return; }
+// one position-like key list of the clip, the dismount part included
+static void EvalSplitPos(const Clip& c, const std::vector<PosKey>& keys, float t, bool loop, float out[3]) {
+    if (!(c.dismount > 0.f) || c.dismount >= c.duration) { EvalPelvis(keys, t, c.duration, loop, out); return; }
     const float le = LoopLength(c);
-    const int n = (int)c.pelvis.size(), s = SplitAt(c.pelvis, le);
+    const int n = (int)keys.size(), s = SplitAt(keys, le);
     if (t < le - 1e-4f) {
-        if (s == 0) { out[0] = out[1] = out[2] = 0.f; if (n) for (int i = 0; i < 3; i++) out[i] = c.pelvis[0].v[i]; return; }
-        EvalPosKeys(c.pelvis.data(), s, t, le, loop, out);
+        if (s == 0) { out[0] = out[1] = out[2] = 0.f; if (n) for (int i = 0; i < 3; i++) out[i] = keys[0].v[i]; return; }
+        EvalPosKeys(keys.data(), s, t, le, loop, out);
         return;
     }
-    if (s >= n) { if (s) EvalPosKeys(c.pelvis.data(), s, le, le, loop, out); else out[0] = out[1] = out[2] = 0.f; return; }
-    EvalPosKeys(c.pelvis.data() + s, n - s, t, c.duration, false, out);
+    if (s >= n) { if (s) EvalPosKeys(keys.data(), s, le, le, loop, out); else out[0] = out[1] = out[2] = 0.f; return; }
+    EvalPosKeys(keys.data() + s, n - s, t, c.duration, false, out);
 }
+void EvalClipPelvis(const Clip& c, float t, bool loop, float out[3]) { EvalSplitPos(c, c.pelvis, t, loop, out); }
+void EvalClipPelvisRot(const Clip& c, float t, bool loop, float out[3]) { EvalSplitPos(c, c.pelvisRot, t, loop, out); }

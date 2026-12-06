@@ -16,6 +16,10 @@ void EditorDoc::TakeClipboard(EditorDoc& from) {
     cbPose_ = from.cbPose_;
     cbKeys_ = from.cbKeys_;
     cbHasPel_ = from.cbHasPel_;
+    cbHasRot_ = from.cbHasRot_;
+    for (int s = 0; s < 2; s++) cbHasFoot_[s] = from.cbHasFoot_[s];
+    for (int k = 0; k < 3; k++) cbRot_[k] = from.cbRot_[k];
+    cbFeet_ = from.cbFeet_;
     for (int k = 0; k < 3; k++) cbPel_[k] = from.cbPel_[k];
     from.ClearClipboard();
 }
@@ -49,13 +53,21 @@ int EditorDoc::CopyPose(float t, int root) {
         if (pelPending_) { for (int k = 0; k < 3; k++) pv[k] = pel_[k]; hasPel = true; }
         else if (!clip_.pelvis.empty()) { EvalClipPelvis(clip_, kt, lp, pv); hasPel = true; }
     }
-    if (pose.empty() && !hasPel) return 0;   // nothing changed there: the clipboard keeps what it had
+    const bool hasRot = (root < 0 || pelOnly) && pel >= 0 && !clip_.pelvisRot.empty();
+    bool foot[2] = {false, false};   // board feet: of the sides inside the part copied
+    for (int s = 0; s < 2; s++)
+        foot[s] = (clip_.states & ST_Grind) != 0 && rig_.Ok() && !pelOnly && in[rig_.foot[s]] && (clip_.boardFeet.Side(s) || !clip_.feetA[s].empty());
+    if (pose.empty() && !hasPel && !hasRot && !foot[0] && !foot[1]) return 0;   // nothing changed there: the clipboard keeps what it had
     ClearClipboard();
+    cbHasRot_ = hasRot;
+    if (hasRot) PelvisRot(tPose, cbRot_);
+    for (int s = 0; s < 2; s++) cbHasFoot_[s] = foot[s];
+    cbFeet_ = FeetAt(tPose);
     clipKind_ = CB_Pose;
     cbPose_ = std::move(pose);
     cbHasPel_ = hasPel;
     for (int k = 0; k < 3; k++) cbPel_[k] = pv[k];
-    return (int)cbPose_.size() + (hasPel ? 1 : 0);
+    return (int)cbPose_.size() + (hasPel ? 1 : 0) + (hasRot ? 1 : 0) + (foot[0] ? 1 : 0) + (foot[1] ? 1 : 0);
 }
 
 int EditorDoc::CopyKeys(const std::vector<KeyRef>& keys) {
@@ -78,7 +90,14 @@ int EditorDoc::CopyKeys(const std::vector<KeyRef>& keys) {
         }
         if (pel >= 0 && (all || std::find(ref.bones.begin(), ref.bones.end(), pel) != ref.bones.end()))
             for (auto& k : clip_.pelvis) if (std::fabs(k.t - ref.t) < kKeyEps) { e.hasPel = true; e.pel = k; break; }
-        if (!e.bones.empty() || e.hasPel) out.push_back(std::move(e));
+        for (int id = 0; id < kCbLists; id++) {   // pelvis turn, board feet
+            const int side = id == 0 ? -1 : (id - 1) % 2;
+            bool wanted = all || (id == 0 && std::find(ref.bones.begin(), ref.bones.end(), pel) != ref.bones.end());
+            for (int b : ref.bones) wanted = wanted || (side >= 0 && LegSide(b) == side);
+            if (!wanted) continue;
+            for (auto& k : CbList(id)) if (std::fabs(k.t - ref.t) < kKeyEps) { e.lists.push_back({id, k}); break; }
+        }
+        if (!e.bones.empty() || e.hasPel || !e.lists.empty()) out.push_back(std::move(e));
     }
     if (out.empty()) return 0;
     ClearClipboard();
@@ -113,8 +132,14 @@ EditorDoc::PasteResult EditorDoc::Paste(float t) {
         const bool pel = cbHasPel_ && PelvisBone() >= 0;
         if (cbHasPel_ && !pel) r.refused++;
         if (pel) r.pasted++;
+        const bool rot = cbHasRot_ && PelvisBone() >= 0;
+        const bool feet = (clip_.states & ST_Grind) != 0 && rig_.Ok() && (cbHasFoot_[0] || cbHasFoot_[1]);
+        if (rot) r.pasted++;
+        if (feet) r.pasted += (cbHasFoot_[0] ? 1 : 0) + (cbHasFoot_[1] ? 1 : 0);
         if (r.pasted == 0) return r;
         Checkpoint("paste pose");
+        if (rot) SetPelvisRot(cbRot_, tPose);
+        if (feet) for (int s = 0; s < 2; s++) if (cbHasFoot_[s]) StoreFeet(s, tPose, cbFeet_);
         pending_ = std::move(pend);
         if (pel) { pelPending_ = true; for (int k = 0; k < 3; k++) pel_[k] = cbPel_[k]; }
         CommitKey(tPose);
@@ -159,6 +184,16 @@ EditorDoc::PasteResult EditorDoc::Paste(float t) {
             pk.push_back(k);
             std::sort(pk.begin(), pk.end(), [](const PosKey& a, const PosKey& b2) { return a.t < b2.t; });
             pelWritten = true;
+            any = true;
+        }
+        for (auto& lk : e.lists) {
+            if (lk.first == 0 ? PelvisBone() < 0 : !(clip_.states & ST_Grind)) continue;
+            auto& list = CbList(lk.first);
+            list.erase(std::remove_if(list.begin(), list.end(), [&](const PosKey& k) { return std::fabs(k.t - tt) < kKeyEps; }), list.end());
+            PosKey k = lk.second;
+            k.t = tt;
+            list.push_back(k);
+            std::sort(list.begin(), list.end(), [](const PosKey& a, const PosKey& b2) { return a.t < b2.t; });
             any = true;
         }
         if (any) r.pasted++; else r.refused++;

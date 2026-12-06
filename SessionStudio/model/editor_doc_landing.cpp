@@ -87,6 +87,7 @@ bool SplitLandingPart(const Clip& trick, Clip& air, Clip& land) {
         if (!a.keys.empty()) land.tracks.push_back(std::move(a));
     }
     CutPelvis(trick.pelvis, g, trick.duration, air.pelvis, land.pelvis);
+    CutPelvis(trick.pelvisRot, g, trick.duration, air.pelvisRot, land.pelvisRot);
     air.duration = std::max(0.1f, g);
     if (air.markers.ok && air.markers.ground > air.duration) air.markers.ground = air.duration;
     if (air.markers.ok) {
@@ -106,11 +107,12 @@ bool ConvertForLandingSync(const Clip& in, const TrickMarkers& m0, Clip& air, Cl
         bool after = false;
         for (auto& tr : work.tracks) for (auto& k : tr.keys) if (k.t > m.ground + kEps) after = true;
         for (auto& k : work.pelvis) if (k.t > m.ground + kEps) after = true;
+        for (auto& k : work.pelvisRot) if (k.t > m.ground + kEps) after = true;
         if (after) { work.groundAt = m.ground; work.landing = work.duration - m.ground; }
     }
     if (work.landing > 0.f) {
         if (!SplitLandingPart(work, air, land)) return false;
-        hasLand = !land.tracks.empty() || !land.pelvis.empty();
+        hasLand = !land.tracks.empty() || !land.pelvis.empty() || !land.pelvisRot.empty();
     } else air = work;
     if (m.ok) {
         if (m.ground > air.duration) m.ground = air.duration;
@@ -134,12 +136,13 @@ TrickMarkers EditorDoc::Markers() const {
 int EditorDoc::SeedLandingFromTrick(const Clip& trick, bool keepKeys) {
     LockGuard lockGuard{*this};   // 2026-11-26: locked start and end, after the change
     if (!IsLandingClip() || !(trick.states & ST_Trick)) return 0;
-    if (keepKeys && (!clip_.tracks.empty() || !clip_.pelvis.empty())) return 0;
+    if (keepKeys && (!clip_.tracks.empty() || !clip_.pelvis.empty() || !clip_.pelvisRot.empty())) return 0;
     float end = trick.markers.ok ? trick.markers.ground : trick.duration;
     if (end > trick.duration) end = trick.duration;
     const float dur = clip_.duration;
     clip_.tracks.clear();
     clip_.pelvis.clear();
+    clip_.pelvisRot.clear();
     clip_.mode = trick.mode;
     int count = 0;
     for (const Track& tr : trick.tracks) {
@@ -166,6 +169,14 @@ int EditorDoc::SeedLandingFromTrick(const Clip& trick, bool keepKeys) {
             PosKey k1{dur, {0.f, 0.f, 0.f}, true};
             clip_.pelvis.push_back(k0);
             clip_.pelvis.push_back(k1);
+            count += 2;
+        }
+    }
+    if (!trick.pelvisRot.empty()) {
+        PosKey k0{0.f, {0, 0, 0}, true};
+        EvalPelvis(trick.pelvisRot, end, trick.duration, false, k0.v);
+        if (std::fabs(k0.v[0]) + std::fabs(k0.v[1]) + std::fabs(k0.v[2]) > 1e-3f) {
+            clip_.pelvisRot = {k0, PosKey{dur, {0.f, 0.f, 0.f}, true}};
             count += 2;
         }
     }

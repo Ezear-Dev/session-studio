@@ -384,6 +384,7 @@ bool EditorDoc::IkMoveJoint(int bone, const float target[3], bool keepEnd, bool 
             if (it != ikPendBase_.end()) pending_[b] = it->second; else pending_.erase(b);
         }
         clip_.pelvisRot = ikPelRot_;
+        if (!rotPending_) { rotBefore_ = ikPelRot_; rotPending_ = true; }
         // 2026-12-06 (owner: the back came out all twisted, bone by bone solving): ONE turn, square to the line from the
         // chain's base to the joint pulled, shared equally by the bones: a smooth bend, no twist of its own
         const bool headToo = chain.size() > 1 && chain.back() == joint;
@@ -461,7 +462,20 @@ bool EditorDoc::IkMoveJoint(int bone, const float target[3], bool keepEnd, bool 
             return true;
         }
         // free elbow: the arm points at the target, the forearm keeps its local rotation, the hand follows
-        if (!AimBone(bu, bf, target, qu)) return false;
+        float off[3], rot[3];
+        PelvisOffset(t, off);
+        PelvisRot(t, rot);
+        if (IsLegBone(skel_.names[u]) && (off[0] != 0.f || off[1] != 0.f || off[2] != 0.f || rot[0] != 0.f || rot[1] != 0.f || rot[2] != 0.f)) {
+            // the target is on the leg as shown: the thigh's turn is read there, then given to the leg being posed
+            const std::map<int, Quat> kept = pending_;
+            pending_ = ikPendBase_;
+            std::vector<FTr> shown;
+            ComponentPose(t, shown, false);
+            pending_ = kept;
+            Quat aimed;
+            if (!AimBone(shown[u], shown[f], target, aimed)) return false;
+            qu = QNorm(QMul(QMul(aimed, QInv(TrQ(shown[u]))), TrQ(bu)));
+        } else if (!AimBone(bu, bf, target, qu)) return false;
         SetPending(u, QMul(QInv(TrQ(bp)), qu));
         if (keepOrient) {
             const Quat rot = QMul(qu, QInv(TrQ(bu)));
@@ -677,7 +691,7 @@ int EditorDoc::SeedKeys() {
 }
 
 // ------------------------------------------------------------------ "Feet snap the board" on / off (2026-12-05)
-bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out) {
+bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out, bool keepTracks) {
     bool exact = true;
     const BoardFeet none;
     std::vector<FTr> seen, base;
@@ -731,7 +745,7 @@ bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, K
         miss(best, qt, qc);
     }
     auto keyOf = [&](int bone, Quat local) {
-        if (bone >= 0) out.push_back({bone, Key{tau, KeyFor(bone, -1, QNorm(local), at), true}});   // -1: weight 1
+        if (bone >= 0) out.push_back({bone, Key{tau, KeyFor(bone, keepTracks ? TrackIndex(bone) : -1, QNorm(local), at), true}});   // -1: weight 1
     };
     const int hip = skel_.parents[th];
     keyOf(th, QMul(QInv(hip >= 0 ? TrQ(base[hip]) : QIdent), qt));
@@ -774,7 +788,7 @@ bool EditorDoc::TryAttach(int side, float t) {
     for (Track& tr : clip_.tracks) {
         if (!IsLegBone(tr.bone) || LegSide(tr.index) != side || IsHold()) continue;
         tr.keys.erase(std::remove_if(tr.keys.begin(), tr.keys.end(), [&](const Key& k) { return std::fabs(k.t - tau) < kKeyEps; }), tr.keys.end());
-        tr.keys.push_back(Key{tau, KeyFor(tr.index, -1, OriginFor(tr.index, at), at), true});
+        tr.keys.push_back(Key{tau, KeyFor(tr.index, TrackIndex(tr.index), OriginFor(tr.index, at), at), true});
         std::sort(tr.keys.begin(), tr.keys.end(), [](const Key& a, const Key& b) { return a.t < b.t; });
     }
     if (IsHold())
@@ -818,7 +832,7 @@ void EditorDoc::Detach(int side, float t) {
     if (!std::isfinite(t)) t = 0.f;
     const float at = std::clamp(t, 0.f, clip_.duration), tau = KeyTime(at);
     std::vector<std::pair<int, Key>> keys;
-    BakeLeg(side, at, tau, keys);
+    BakeLeg(side, at, tau, keys, true);
     for (auto& k : keys) {
         int i = TrackIndex(k.first);
         if (i < 0) {
@@ -889,7 +903,7 @@ bool EditorDoc::SetFeetSnap(bool on, float t) {
             for (int s = 0; s < 2; s++) {
                 if (!had[s]) continue;
                 std::vector<std::pair<int, Key>> out;
-                if (!BakeLeg(s, at, tau, out)) exact = false;
+                if (!BakeLeg(s, at, tau, out, false)) exact = false;
                 for (auto& k : out) keys.push_back(Baked{k.first, tau, k.second.q});
             }
         }

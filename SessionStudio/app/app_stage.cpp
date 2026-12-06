@@ -23,7 +23,7 @@ void App::SelectKnee(int side) {
     if (b < 0 || !doc_.BoardFeetOn()) return;
     sel_ = b;
     ikMode_ = true;
-    Status("knee: drag the arrows, the knee turns; the foot stays on the board");
+    Status(doc_.BoardLeg(b) ? "knee: drag the arrows, the knee turns; the foot stays on the board" : "free leg: drag the knee");
 }
 
 void App::SelectLimb(int k) {
@@ -240,7 +240,7 @@ void App::ToolInfo(std::string& what, std::string& tool, ImVec4& col) const {
     for (int k = 0; k < kLimbs; k++) if (LimbBone(k) == sel_) what = kLimbLabel[k];
     if (what.empty()) what = BoneLabelUi(doc_.skeleton().names[sel_]);
     if (sel_ == doc_.PelvisBone()) { tool = pelvisTurn_ ? "Turn (the feet stay)" : "Move (the feet stay)"; col = theme::AccentHi; return; }
-    if (doc_.BoardFeetOn() && doc_.LegSide(sel_) >= 0) {   // v0.32
+    if (doc_.BoardLeg(sel_)) {   // v0.32 (a free foot reads as any leg: its pull or its rings)
         const bool knee = IsKneeBone(doc_.skeleton().names[sel_]);
         tool = knee ? "Pull the knee (foot on the board)" : ikMode_ ? "Pull: slide the foot, vertical arrow = heel / toes" : "Turn the foot flat";
         col = ImVec4(0.212f, 0.773f, 0.941f, 1.f);
@@ -280,7 +280,7 @@ void App::PelvisProps() {
     ImGui::SetNextItemWidth(-1);
     if (ImGui::DragFloat3("##pelrot", rot, 0.3f, -kPelvisRotMax, kPelvisRotMax, "%.1f°")) doc_.SetPelvisRot(rot, t_);
     if (ImGui::IsItemActivated()) doc_.CheckpointState(beforeRot, "pelvis turn (keyboard)");
-    ImGui::TextDisabled("turn about X / Y / Z (needs the mod v0.32)");
+    ImGui::TextDisabled("turn about X / Y / Z (needs the mod built 2026-12-06 or later)");
     if (!doc_.clip().pelvisRot.empty() && ImGui::Button("No pelvis turn")) { doc_.Checkpoint("pelvis turn off"); doc_.clip().pelvisRot.clear(); }
     ImGui::TextWrapped("The upper body follows the pelvis. The feet stay in place: the legs bend or stretch.");
 }
@@ -807,7 +807,7 @@ void App::ViewPanel() {
         // pelvis offset. With an offset, its leg re-solve (feet kept) rewrites thigh and calf: measured after it, every
         // frame of the gesture fought it. Rotations only differ on the legs; the rings stay where the bone is shown.
         std::vector<FTr> csR;
-        doc_.ComponentPose(t_, csR, false, doc_.IsTrickClip(), false);
+        doc_.RingPose(t_, csR, doc_.IsTrickClip());
         FTr ring = Disp(csR[sel_]);
         ring.px = dcsG[sel_].px; ring.py = dcsG[sel_].py; ring.pz = dcsG[sel_].pz;
         BoneMatrix(ring, m);

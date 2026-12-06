@@ -251,7 +251,7 @@ void Player::EvalLayer(Layer& L, const GameState& gs) {
         L.nKeys++;
     }
     L.hasPel = !c->pelvis.empty() || !c->pelvisRot.empty();   // P6 lot 2; 2026-12-06 rotation
-    if (L.hasPel) { EvalClipPelvis(*c, t, loop, L.pel); EvalPelvis(c->pelvisRot, t, c->duration, loop, L.pelRot); }
+    if (L.hasPel) { EvalClipPelvis(*c, t, loop, L.pel); EvalClipPelvisRot(*c, t, loop, L.pelRot); }
     L.feet = EvalBoardFeet(*c, t, loop);   // v0.32 (keyed over time: 2026-12-05)
 }
 

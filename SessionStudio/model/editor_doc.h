@@ -146,6 +146,9 @@ public:
     Quat Edited(int bone, float t) const;            // edited pose (pending > key > origin)
     Quat OriginForClip(int bone, float t) const { return OriginFor(bone, t); }   // origin according to the clip drive
     // ghost: original animation only; raw: without the trick leg weight (base of what will become pending)
+    // the pose the rotation rings are built on: as ComponentPose without the pelvis offset and its leg re-solve, the
+    // pelvis turn applied rigidly above the legs (the parents the shown bones really have)
+    void RingPose(float t, std::vector<FTr>& out, bool raw) const;
     // pelvis = false: without the pelvis offset and its leg re-solve (feet kept). Leg edits (rings, leg IK) are computed
     // on that pose: the re-solve rewrites thigh and calf, so measured after it a gesture fought it (2026-11-25 fix)
     void ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool raw = false, bool pelvis = true) const;
@@ -156,7 +159,10 @@ public:
     bool SetPending(int bone, Quat local);           // false if the bone is locked
     bool Pending(int bone, Quat* q) const;
     bool HasPending() const { return !pending_.empty() || pelPending_; }
-    void DiscardPending() { pending_.clear(); pelPending_ = false; }
+    void DiscardPending() {
+        pending_.clear(); pelPending_ = false;
+        if (rotPending_) { clip_.pelvisRot = rotBefore_; rotPending_ = false; }   // a back pull turns the pelvis too
+    }
     void CommitKey(float t);
     void DeleteKeysAt(float t, int bone /* -1 = tous */);
     bool MoveKeys(float from, float to);
@@ -323,7 +329,7 @@ public:
     PasteResult Paste(float t);
     bool CanPaste() const { return clipKind_ != CB_None; }
     bool ClipboardHasKeys() const { return clipKind_ == CB_Keys; }
-    void ClearClipboard() { clipKind_ = CB_None; cbPose_.clear(); cbKeys_.clear(); cbHasPel_ = false; }
+    void ClearClipboard() { clipKind_ = CB_None; cbPose_.clear(); cbKeys_.clear(); cbHasPel_ = false; cbHasRot_ = cbHasFoot_[0] = cbHasFoot_[1] = false; }
     // 2026-11-27: the clipboard follows the playhead from one part of the two-part timeline to the other
     void TakeClipboard(EditorDoc& from);
 
@@ -407,7 +413,8 @@ private:
     void StoreFeet(int side, float t, const BoardFeet& f, bool startFree = false);
     bool FreeLeg(int bone) const;   // a leg bone of a free foot at editT_
     // leg keys giving what is seen at time "at" for side s (keyed at tau); false if the ankle can not be kept exactly
-    bool BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out);
+    // keepTracks: the keys go into the existing tracks (their weight counts), else into new ones (weight 1)
+    bool BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out, bool keepTracks);
     float editT_ = 0.f;
     bool detached_ = false;
 
@@ -426,6 +433,8 @@ private:
     mutable const BoardFeet* feetOverride_ = nullptr;   // v0.32: ComponentPose with these feet (a handle's base pose)
     bool pelPending_ = false;
     float pel_[3] = {0, 0, 0};
+    bool rotPending_ = false;             // a back pull not keyed yet turned the pelvis: DiscardPending gives it back
+    std::vector<PosKey> rotBefore_;
     std::vector<PosKey> ikPelRot_;       // 2026-12-06: the pelvis rotation keys when a back gesture began
     std::vector<FTr> ikBody_;             // P6 lot 2: whole pose at the start of an arm gesture (spine follow)
     std::map<int, Quat> ikPendBase_;      // P6 lot 2: pending changes at the start of that gesture
@@ -441,7 +450,12 @@ private:
     std::map<int, Quat> cbPose_;          // pose: key value of each bone
     bool cbHasPel_ = false;               // pose: pelvis offset copied
     float cbPel_[3] = {0, 0, 0};
-    struct CbKey { float dt; std::vector<std::pair<int, Key>> bones; bool hasPel = false; PosKey pel{}; };
+    struct CbKey { float dt; std::vector<std::pair<int, Key>> bones; bool hasPel = false; PosKey pel{}; std::vector<std::pair<int, PosKey>> lists; };
+    static constexpr int kCbLists = 7;
+    std::vector<PosKey>& CbList(int id) { return id == 0 ? clip_.pelvisRot : id <= 2 ? clip_.feetA[id - 1] : id <= 4 ? clip_.feetB[id - 3] : clip_.feetC[id - 5]; }
+    bool cbHasRot_ = false, cbHasFoot_[2] = {false, false};   // pose copy: pelvis turn, board feet of a side
+    float cbRot_[3] = {0, 0, 0};
+    BoardFeet cbFeet_;
     std::vector<CbKey> cbKeys_;           // keys: one entry per copied (row, time), dt from the first one
     // locked ends
     bool startLinked_ = false;            // a landing whose start is its trick's end (LinkStartToTrick)

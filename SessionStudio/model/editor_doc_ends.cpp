@@ -38,6 +38,12 @@ float TrickEnd(const Clip& trick) {
     return std::min(e > 0.f ? e : trick.duration, trick.duration);
 }
 float Len3(const float v[3]) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+// the pelvis turn of a clip at t (degrees)
+float TurnAt(const Clip& c, float t) {
+    float v[3];
+    EvalPelvis(c.pelvisRot, t, c.duration, false, v);
+    return Len3(v);
+}
 // sets (or replaces) the key of a track at t
 void PutKey(std::vector<Key>& keys, float t, const Quat& q) {
     for (auto& k : keys) if (std::fabs(k.t - t) < kKeyEps) { k.q = q; return; }
@@ -101,6 +107,7 @@ std::vector<EditorDoc::EndIssue> EditorDoc::EndIssues(const Clip* linkedTrick, b
             const float l = Len3(v);
             if (l > kEndCm) { e.pelvis = true; e.maxCm = l; }
         }
+        if (PelvisBone() >= 0 && TurnAt(clip_, end) > kEndDeg) { e.pelvis = true; e.maxDeg = std::max(e.maxDeg, TurnAt(clip_, end)); }
         if (!e.bones.empty() || e.pelvis) out.push_back(std::move(e));
     };
     if (IsTrickClip()) {
@@ -133,6 +140,13 @@ std::vector<EditorDoc::EndIssue> EditorDoc::EndIssues(const Clip* linkedTrick, b
             const float l = Len3(d);
             if (l > kEndCm) { e.pelvis = true; e.maxCm = l; }
         }
+        if (PelvisBone() >= 0) {
+            float va[3], vb[3];
+            EvalPelvis(clip_.pelvisRot, 0.f, clip_.duration, false, va);
+            EvalPelvis(linkedTrick->pelvisRot, te, linkedTrick->duration, false, vb);
+            const float d[3] = {va[0] - vb[0], va[1] - vb[1], va[2] - vb[2]};
+            if (Len3(d) > kEndDeg) { e.pelvis = true; e.maxDeg = std::max(e.maxDeg, Len3(d)); }
+        }
         if (!e.bones.empty() || e.pelvis) out.push_back(std::move(e));
     }
     return out;
@@ -155,6 +169,11 @@ bool EditorDoc::FixEndIssue(const EndIssue& e, const Clip* linkedTrick) {
         if (e.pelvis && !clip_.pelvis.empty()) {
             const float z[3] = {0, 0, 0};
             PutPel(clip_.pelvis, end, z);
+            changed = true;
+        }
+        if (e.pelvis && !clip_.pelvisRot.empty()) {
+            const float z[3] = {0, 0, 0};
+            PutPel(clip_.pelvisRot, end, z);
             changed = true;
         }
     } else if (linkedTrick) {   // start mismatch: the trick's end, for the listed parts only
@@ -181,6 +200,13 @@ bool EditorDoc::FixEndIssue(const EndIssue& e, const Clip* linkedTrick) {
             if (!linkedTrick->pelvis.empty()) EvalClipPelvis(*linkedTrick, te, false, v);
             if (clip_.pelvis.empty()) { const float z[3] = {0, 0, 0}; PutPel(clip_.pelvis, end, z); }
             PutPel(clip_.pelvis, 0.f, v);
+            changed = true;
+        }
+        if (e.pelvis && PelvisBone() >= 0 && (!linkedTrick->pelvisRot.empty() || !clip_.pelvisRot.empty())) {
+            float v[3];
+            EvalPelvis(linkedTrick->pelvisRot, te, linkedTrick->duration, false, v);
+            if (clip_.pelvisRot.empty()) { const float z[3] = {0, 0, 0}; PutPel(clip_.pelvisRot, end, z); }
+            PutPel(clip_.pelvisRot, 0.f, v);
             changed = true;
         }
     }
@@ -249,6 +275,16 @@ bool EditorDoc::LinkStartToTrick(const EditorDoc& trick) {
             for (auto& k : clip_.pelvis) if ((k.t > kKeyEps && std::fabs(k.t - end) > kKeyEps) || Len3(k.v) > kSameCm) empty = false;
             if (empty) { clip_.pelvis.clear(); changed = true; }
         }
+        float wantR[3], haveR[3];
+        EvalPelvis(trick.clip_.pelvisRot, te, trick.clip_.duration, false, wantR);
+        EvalPelvis(clip_.pelvisRot, 0.f, clip_.duration, false, haveR);
+        const float gapR[3] = {wantR[0] - haveR[0], wantR[1] - haveR[1], wantR[2] - haveR[2]};
+        if (Len3(gapR) > kSameDeg) {
+            if (clip_.pelvisRot.empty()) PutPel(clip_.pelvisRot, end, zero);
+            PutPel(clip_.pelvisRot, 0.f, wantR);
+            if (clip_.pelvisRot.size() == 1) PutPel(clip_.pelvisRot, end, zero);
+            changed = true;
+        }
     }
     return changed;
 }
@@ -305,6 +341,7 @@ bool EditorDoc::EndLocked() const {
             if (std::fabs(k.t - end) < kKeyEps && AngleDeg(QSlerp(QIdent, k.q, tr.weight)) > kEndDeg) return false;
     }
     for (auto& k : clip_.pelvis) if (std::fabs(k.t - end) < kKeyEps && Len3(k.v) > kEndCm) return false;
+    for (auto& k : clip_.pelvisRot) if (std::fabs(k.t - end) < kKeyEps && Len3(k.v) > kEndDeg) return false;
     return true;
 }
 bool EditorDoc::LockedAt(float t) const {
@@ -334,6 +371,7 @@ std::vector<EditorDoc::EndIssue> EditorDoc::LockPreview() const {
             const float l = Len3(v);
             if (l > kPreviewCm) { e.pelvis = true; e.maxCm = l; }
         }
+        if (PelvisBone() >= 0 && TurnAt(clip_, t) > kPreviewDeg) { e.pelvis = true; e.maxDeg = std::max(e.maxDeg, TurnAt(clip_, t)); }
         if (!e.bones.empty() || e.pelvis) out.push_back(std::move(e));
     };
     if (IsTrickClip()) posed(EndIssue::StartNotGame, 0.f, false);
@@ -349,6 +387,7 @@ void EditorDoc::LockKeysAt(float t, bool skipLegs) {
         PutKey(tr.keys, t, QIdent);
     }
     if (!clip_.pelvis.empty()) { const float z[3] = {0, 0, 0}; PutPel(clip_.pelvis, t, z); }
+    if (!clip_.pelvisRot.empty()) { const float z[3] = {0, 0, 0}; PutPel(clip_.pelvisRot, t, z); }
     // a track left with only game-pose keys on locked instants changes nothing: removed (else deleting every key of
     // a part would never remove it, the locked keys coming back)
     auto onlyLocked = [&](float kt) { return LockedAt(kt); };
@@ -360,6 +399,9 @@ void EditorDoc::LockKeysAt(float t, bool skipLegs) {
     bool pelOnly = !clip_.pelvis.empty();
     for (auto& k : clip_.pelvis) if (!onlyLocked(k.t) || Len3(k.v) > 1e-4f) pelOnly = false;
     if (pelOnly) clip_.pelvis.clear();
+    bool rotOnly = !clip_.pelvisRot.empty();
+    for (auto& k : clip_.pelvisRot) if (!onlyLocked(k.t) || Len3(k.v) > 1e-4f) rotOnly = false;
+    if (rotOnly) clip_.pelvisRot.clear();
 }
 
 void EditorDoc::ApplyEndLock() { ApplyEndLockFrom(EndLocked()); }
@@ -381,8 +423,11 @@ void EditorDoc::SetDuration(float d) {
             if (!EditableName(tr.bone)) continue;
             tr.keys.erase(std::remove_if(tr.keys.begin(), tr.keys.end(), [&](const Key& k) { return std::fabs(k.t - old) < kKeyEps && AngleDeg(k.q) < 1e-3f; }), tr.keys.end());
         }
-        clip_.pelvis.erase(std::remove_if(clip_.pelvis.begin(), clip_.pelvis.end(), [&](const PosKey& k) { return std::fabs(k.t - old) < kKeyEps && Len3(k.v) < 1e-4f; }), clip_.pelvis.end());
+        for (auto* list : {&clip_.pelvis, &clip_.pelvisRot})
+            list->erase(std::remove_if(list->begin(), list->end(), [&](const PosKey& k) { return std::fabs(k.t - old) < kKeyEps && Len3(k.v) < 1e-4f; }), list->end());
     }
+    // a shorter clip keeps no turn key past its end (the file would be refused)
+    clip_.pelvisRot.erase(std::remove_if(clip_.pelvisRot.begin(), clip_.pelvisRot.end(), [&](const PosKey& k) { return k.t > d + kKeyEps; }), clip_.pelvisRot.end());
     clip_.duration = d;
     ApplyEndLockFrom(locked);
 }
