@@ -102,11 +102,8 @@ void App::InspectorSelection() {
             ImGui::Checkbox("chest follows the hand", &bodyFollow_);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("When you pull a hand far from the body, the shoulder and chest turn to help it.");
         }
-        if (handle == IkJoint::Mid || handle == IkJoint::Root) {
-            ImGui::Checkbox(legSel ? "foot stays in place" : "hand stays in place", &keepInPlace_);
-        }
         if (doc_.IkChain(sel_, iu, ifo, ih)) {
-            const bool sliderOff = handle == IkJoint::Mid && !keepInPlace_;
+            const bool sliderOff = handle == IkJoint::Mid && !(legSel ? footInPlace_ : keepInPlace_);
             if (sliderOff) ImGui::BeginDisabled();
             if (!elbowActive_) elbowDeg_ = 0.f;
             const EditorDoc::State st = doc_.SaveState();
@@ -119,12 +116,11 @@ void App::InspectorSelection() {
                 doc_.ComponentPose(t_, cs, false, true);
                 ikSliderTarget_[0] = cs[ih].px; ikSliderTarget_[1] = cs[ih].py; ikSliderTarget_[2] = cs[ih].pz;
             }
-            if (changed) doc_.IkMoveHand(ih, ikSliderTarget_, elbowDeg_, keepHand_, t_);
+            if (changed) doc_.IkMoveHand(ih, ikSliderTarget_, elbowDeg_, legSel ? keepFoot_ : keepHand_, t_);
             elbowActive_ = ImGui::IsItemActive();
             if (ImGui::IsItemDeactivated()) { doc_.IkEnd(); elbowDeg_ = 0.f; }
             if (sliderOff) ImGui::EndDisabled();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(legSel ? "Turns the knee around the hip -> foot axis." : "Turns the elbow around the shoulder -> hand axis.");
-            ImGui::Checkbox(legSel ? "foot keeps its orientation" : "hand keeps its orientation", &keepHand_);
         }
         if (doc_.ArmSide(sel_) >= 0) {   // 2026-11-25: shoulder check (the game mesh crushes an over-raised / rolled arm)
             const int side = doc_.ArmSide(sel_);
@@ -276,6 +272,20 @@ void App::InspectorClip() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A single pose, applied all the time over the game's animation\n(walking, pushing, riding...): nothing to loop. The time bar is only\nused to see the game animation. Unticked: keys over time, looping.");
     }
     if (c.states & ST_Grind) InspectorBoardFeet();
+    {   // 2026-12-06 (owner): what a pull keeps, for the whole studio (not saved in the clip)
+        ImGui::SeparatorText("Pulling hands and feet");
+        struct Row { const char* label; bool* value; const char* tip; };
+        const Row rows[] = {
+            {"Hands stay in place", &keepInPlace_, "Pulling an elbow or a shoulder, the hand does not move.\nOff: the hand follows."},
+            {"Hands keep their orientation", &keepHand_, "A pulled arm leaves the hand turned as it was.\nOff: the hand follows the forearm."},
+            {"Feet stay in place", &footInPlace_, "Pulling a knee, the foot does not move.\nOff: the foot follows."},
+            {"Feet keep their orientation", &keepFoot_, "A pulled leg leaves the foot turned as it was.\nOff: the foot follows the shin."}};
+        for (const Row& r : rows) {
+            ImGui::Checkbox(r.label, r.value);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r.tip);
+        }
+        ImGui::Spacing();
+    }
     if (hasComp_) {   // 2026-11-27 (user: one timeline, two files): the landing of this trick, on the same timeline
         ImGui::SeparatorText("Landing");
         bool locked = landLocked_;

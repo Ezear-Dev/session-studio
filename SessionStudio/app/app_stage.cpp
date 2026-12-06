@@ -754,7 +754,7 @@ void App::ViewPanel() {
             if (!dragCheckpointed_) { doc_.Checkpoint(label); dragCheckpointed_ = true; doc_.IkBegin(sel_, t_); }
             const float target[3] = {m[12], -m[13], m[14]};
             const bool body = bodyFollow_ && ikKind == IkJoint::End && !leg;   // P6 lot 2: the spine follows the hand
-            if (!(body ? doc_.IkMoveHandBody(ikH, target, keepHand_, t_) : doc_.IkMoveJoint(sel_, target, keepInPlace_, keepHand_, t_))) Status("IK not possible here");
+            if (!(body ? doc_.IkMoveHandBody(ikH, target, keepHand_, t_) : doc_.IkMoveJoint(sel_, target, leg ? footInPlace_ : keepInPlace_, leg ? keepFoot_ : keepHand_, t_))) Status("IK not possible here");
         }
         usingGizmo = ImGuizmo::IsUsing();
         if (!usingGizmo && dragCheckpointed_) doc_.IkEnd();
