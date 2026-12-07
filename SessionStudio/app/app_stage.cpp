@@ -47,15 +47,18 @@ void App::SelectLimb(int k) {
         return;
     }
     sel_ = b;
-    ikMode_ = k <= 3;   // hands and feet: drag them (IK); head and chest: rings
+    int ra, rb, rc, rd;
+    ikMode_ = k <= 3 || doc_.IkHandle(b, ra, rb, rc, rd) == IkJoint::Spine;   // hands and feet, the head and the chest: drag them (IK)
     Status(k <= 1 ? (bodyFollow_ ? "hand: drag it; far from the body, the chest and shoulder follow" : "hand: drag it")
-         : k <= 3 ? "foot: drag it, the knee follows" : "rings: rotate the bone");
+         : k <= 3 ? "foot: drag it, the knee follows" : ikMode_ ? "pull: bend the back, neck or head" : "rings: rotate the bone");
 }
 
 // redesign step 3 (2026-11-27): the stage tools float over the edges of the 3D view. They are child windows: the view
 // does not get the mouse under them, so a ring or an arrow can never be grabbed through a tool (ImGuizmo only reacts
 // when the stage window itself is hovered). The middle of the view stays free for the rings.
 namespace {
+// gizmo sizes (ImGuizmo clip space, its default is 0.1): 2026-12-07, owner: the rings were too big
+constexpr float kArrowSize = 0.1f, kRingSize = 0.065f;
 std::map<std::string, ImVec2> g_overlaySize;   // size of each card at the last frame (to place it by its corner)
 
 // a floating card; pivot (0..1) says which point of the card sits on the anchor
@@ -662,6 +665,13 @@ void App::ViewPanel() {
     // manipulator (display space; back to UE component space before computing the local rotation)
     bool usingGizmo = false;
     int ikR, ikU, ikF, ikH;
+    // 2026-12-07 (owner: everything opens with the handles): a back, neck or head bone picked by any route (a click, the
+    // list, the timeline, the buttons) opens with its Pull handles; Rotate is one click away and stays while the same bone is kept
+    if (sel_ != ikSeenSel_) {
+        ikSeenSel_ = sel_;
+        int a, b, c, d;
+        if (sel_ >= 0 && sel_ < n && sel_ != doc_.PelvisBone() && doc_.IkHandle(sel_, a, b, c, d) == IkJoint::Spine) ikMode_ = true;
+    }
     const IkJoint ikKind = (ikMode_ && sel_ >= 0 && sel_ < n && !poseBlocked) ? doc_.IkHandle(sel_, ikR, ikU, ikF, ikH) : IkJoint::None;
     if (landLockedHere) {   // 2026-11-27: the landing part of a trick, locked (no banner popping up during playback)
         if (!playing_) banners.push_back({"The landing is locked: the game plays its own landing here. Unlock it in Clip settings to pose it.", theme::Warn});
@@ -707,6 +717,7 @@ void App::ViewPanel() {
             }
             BoneMatrix(hm, m);
             const float given[3] = {m[12], m[13], m[14]};
+            ImGuizmo::SetGizmoSizeClipSpace(turn ? kRingSize : kArrowSize);
             if (ImGuizmo::Manipulate(view, proj, turn ? (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Z) : ImGuizmo::TRANSLATE, turn ? ImGuizmo::LOCAL : ImGuizmo::WORLD, m)) {
                 if (!dragCheckpointed_) { doc_.Checkpoint(knee ? "knee" : turn ? "foot turn" : "foot"); dragCheckpointed_ = true; }
                 const float target[3] = {m[12], -m[13], m[14]};
@@ -716,10 +727,8 @@ void App::ViewPanel() {
                     Quat qd;
                     if (MatrixRotation(m, qd)) {
                         const Quat step = QNorm(QMul(UndispQ(qd), QInv(ringQ)));
-                        const float v = step.x * tax[0] + step.y * tax[1] + step.z * tax[2];
-                        const float turnBy = 2.f * std::atan2(v, step.w) * 57.29578f;
-                        const float u = step.x * rax[0] + step.y * rax[1] + step.z * rax[2];
-                        const float rollBy = 2.f * std::atan2(u, step.w) * 57.29578f;
+                        const float turnBy = TwistAboutDeg(step, tax);
+                        const float rollBy = TwistAboutDeg(step, rax);
                         // one gesture, one ring: the first step says which (2026-12-06: a roll drag must never turn)
                         if (!rollLock_ && std::max(std::fabs(rollBy), std::fabs(turnBy)) > 0.05f) rollLock_ = std::fabs(rollBy) > std::fabs(turnBy) ? 2 : 1;
                         if (rollLock_ == 2) doc_.BoardFootRollBy(side, rollBy, t_);
@@ -750,6 +759,7 @@ void App::ViewPanel() {
         cam_.View(view);
         cam_.Proj(aspect, proj);
         BoneMatrix(dcsG[joint], m);
+        ImGuizmo::SetGizmoSizeClipSpace(kArrowSize);
         if (ImGuizmo::Manipulate(view, proj, ImGuizmo::TRANSLATE, ImGuizmo::WORLD, m)) {
             if (!dragCheckpointed_) { doc_.Checkpoint(label); dragCheckpointed_ = true; doc_.IkBegin(sel_, t_); }
             const float target[3] = {m[12], -m[13], m[14]};
@@ -769,6 +779,7 @@ void App::ViewPanel() {
         cam_.Proj(aspect, proj);
         const FTr ring = Disp(FTr{0.f, 0.f, 0.f, 1.f, cs[sel_].px, cs[sel_].py, cs[sel_].pz, 0.f, 1.f, 1.f, 1.f, 0.f});
         BoneMatrix(ring, m);
+        ImGuizmo::SetGizmoSizeClipSpace(kRingSize);
         if (ImGuizmo::Manipulate(view, proj, ImGuizmo::ROTATE, ImGuizmo::WORLD, m)) {
             if (!dragCheckpointed_) { doc_.Checkpoint("pelvis turn"); dragCheckpointed_ = true; }
             Quat qd;
@@ -783,6 +794,7 @@ void App::ViewPanel() {
         cam_.View(view);
         cam_.Proj(aspect, proj);
         BoneMatrix(dcs[sel_], m);
+        ImGuizmo::SetGizmoSizeClipSpace(kArrowSize);
         if (ImGuizmo::Manipulate(view, proj, ImGuizmo::TRANSLATE, ImGuizmo::WORLD, m)) {
             if (!dragCheckpointed_) {
                 doc_.Checkpoint("pelvis");
@@ -811,6 +823,7 @@ void App::ViewPanel() {
         FTr ring = Disp(csR[sel_]);
         ring.px = dcsG[sel_].px; ring.py = dcsG[sel_].py; ring.pz = dcsG[sel_].pz;
         BoneMatrix(ring, m);
+        ImGuizmo::SetGizmoSizeClipSpace(kRingSize);
         if (ImGuizmo::Manipulate(view, proj, ImGuizmo::ROTATE, worldMode_ ? ImGuizmo::WORLD : ImGuizmo::LOCAL, m)) {
             if (!dragCheckpointed_) { doc_.Checkpoint("rotation"); dragCheckpointed_ = true; }
             Quat qd;

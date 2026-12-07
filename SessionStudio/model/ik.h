@@ -20,5 +20,10 @@ float SwivelToward(const FTr& upper, const FTr& fore, const FTr& end, const floa
 // rotation IN COMPONENT SPACE of bone, by the shortest arc, that points bone -> child at the target; false if degenerate
 bool AimBone(const FTr& bone, const FTr& child, const float target[3], Quat& outBone);
 
+// 2026-12-07: the turn, in degrees (-180..180), that the rotation q makes about the unit axis (the part of q that is a turn
+// about it). q and -q are the same rotation: the sign is fixed first, else a q with a negative w gave about +-360 deg
+// (owner: the foot ring flung the foot to its limit)
+float TwistAboutDeg(Quat q, const float axis[3]);
+
 bool SolveTwoBoneIK(const FTr& upper, const FTr& fore, const FTr& hand, const float target[3], float elbowDeltaDeg,
                     bool keepHandWorld, Quat& outUpper, Quat& outFore, Quat& outHand);

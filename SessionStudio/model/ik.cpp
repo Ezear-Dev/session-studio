@@ -34,6 +34,11 @@ Quat ShortestArc(const float a0[3], const float b0[3]) {
     return QNorm(Quat{c[0], c[1], c[2], 1.f + d});
 }
 
+float TwistAboutDeg(Quat q, const float axis[3]) {
+    if (q.w < 0.f) q = Quat{-q.x, -q.y, -q.z, -q.w};
+    return 2.f * std::atan2(q.x * axis[0] + q.y * axis[1] + q.z * axis[2], q.w) / kRad;
+}
+
 Quat AxisAngleDeg(const float axis[3], float deg) {
     const float h = deg * kRad * 0.5f, s = std::sin(h);
     return QNorm(Quat{axis[0] * s, axis[1] * s, axis[2] * s, std::cos(h)});

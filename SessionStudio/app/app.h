@@ -264,6 +264,7 @@ private:
     bool playing_ = false;
     float originT_ = 0.f;
     bool originPlaying_ = false, originFocus_ = false;
+    int ikSeenSel_ = -2;   // the bone the tool was last chosen for (a back, neck or head bone picked gives its rings first)
     bool ikMode_ = false, keepHand_ = false /* user 2026-11-25: off by default */, keepInPlace_ = true;
     bool keepFoot_ = false, footInPlace_ = true;   // 2026-12-06: the same two options for the feet, apart from the hands
     // P6 lot 2 (ideas from Skate Style): limb bar / handles, the body follows the hand, pelvis offset

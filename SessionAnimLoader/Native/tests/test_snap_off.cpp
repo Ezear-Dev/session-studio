@@ -583,3 +583,15 @@ TEST(snap_off_keeps_the_knee_under_a_moved_pelvis) {
         }
     CHECK(completed > 0);
 }
+
+// 2026-12-07 (owner: the foot ring flung the foot to its limit): a step with a negative w is the same rotation
+TEST(ring_step_sign_does_not_add_a_full_turn) {
+    const float ax[3] = {0.24f, 0.11f, 0.97f};
+    float n = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]);
+    const float u[3] = {ax[0] / n, ax[1] / n, ax[2] / n};
+    for (const float deg : {-40.f, -3.f, 0.5f, 7.f, 90.f}) {
+        const Quat q = AxisAngleDeg(u, deg);
+        CHECK_NEAR(TwistAboutDeg(q, u), deg, 1e-3);
+        CHECK_NEAR(TwistAboutDeg(Quat{-q.x, -q.y, -q.z, -q.w}, u), deg, 1e-3);
+    }
+}
