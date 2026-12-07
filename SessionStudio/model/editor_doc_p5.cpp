@@ -1194,3 +1194,61 @@ bool EditorDoc::SetFeetSnap(bool on, float t) {
     }
     return exact;
 }
+
+// 2026-12-07 (owner, a new Manual: the front foot slid about 17 cm on the board twisted the shin in game until Feet snap
+// the board was unticked and ticked again). A large slide done by the snap in game moves the foot on the game's own leg
+// and folds the ankle; the same pose in leg keys with the foot only seated on the deck does not. So when a board
+// gesture ends, a held Manual / Nose Manual clip keeps the slide and the turn as leg keys of that side (what Feet snap
+// off then on does), and the foot stays attached with every value at zero ("on": true). The heel or toe lift and the
+// roll stay board settings (the snap seats the sole, it would undo them in keys). The pose does not change; the
+// gesture's own undo step covers it (no checkpoint here).
+bool EditorDoc::SettleBoardSlide(int side, float t) {
+    if (side < 0 || side > 1 || !BoardFeetOn() || !IsHold() || !rig_.Ok() || !(clip_.states & (ST_Manual | ST_NoseManual))) return false;
+    if (!clip_.feetA[side].empty() || FreeSide(side, t)) return false;
+    BoardFeet& b = clip_.boardFeet;
+    const float slide = std::sqrt(b.slide[side][0] * b.slide[side][0] + b.slide[side][1] * b.slide[side][1]);
+    if (slide < 1.f && std::fabs(b.turn[side]) < 1.f) return false;   // a fine touch: the snap does it well
+    const float lift = b.lift[side], roll = b.roll[side];
+    const BoardFeet keep = b;
+    const std::vector<Track> keepTracks = clip_.tracks;
+    b.lift[side] = 0.f;
+    b.roll[side] = 0.f;
+    std::vector<FTr> want;
+    ComponentPose(t, want, false);   // the foot slid and turned, flat on the deck: what the keys must give
+    std::vector<std::pair<int, Key>> out;
+    float knee = 0.f;
+    const float tau = KeyTime(t);
+    if (!BakeLeg(side, t, tau, out, false, &knee)) { b = keep; return false; }
+    // the toes are not kept (owner: they bent more at every move): the snap bends them onto the deck every frame, so a
+    // key of that bend was bent again by the next snap. Their own track, if any, stays as it was.
+    const int toe = rig_.toe[side];
+    clip_.tracks.erase(std::remove_if(clip_.tracks.begin(), clip_.tracks.end(), [&](const Track& tr) {
+        return IsLegBone(tr.bone) && LegSide(tr.index) == side && tr.index != toe;
+    }), clip_.tracks.end());
+    for (const auto& k : out) {
+        if (k.first == toe) continue;
+        int i = TrackIndex(k.first);
+        if (i < 0) {
+            Track tr;
+            tr.bone = skel_.names[k.first];
+            tr.index = k.first;
+            clip_.tracks.push_back(tr);
+            i = (int)clip_.tracks.size() - 1;
+        }
+        clip_.tracks[i].keys.push_back(Key{tau, k.second.q, true});
+    }
+    b.slide[side][0] = b.slide[side][1] = 0.f;
+    b.turn[side] = 0.f;
+    b.knee[side] = knee;
+    b.placed[side] = true;
+    b.on[side] = 1.f;
+    // the seated foot must come out where it was: else nothing changes
+    std::vector<FTr> got;
+    ComponentPose(t, got, false);
+    const int ft = rig_.foot[side];
+    const float dx = got[ft].px - want[ft].px, dy = got[ft].py - want[ft].py, dz = got[ft].pz - want[ft].pz;
+    if (std::sqrt(dx * dx + dy * dy + dz * dz) > 1.f) { b = keep; clip_.tracks = keepTracks; return false; }
+    b.lift[side] = lift;
+    b.roll[side] = roll;
+    return true;
+}

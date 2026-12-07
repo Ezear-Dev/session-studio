@@ -46,6 +46,11 @@ public:
     static constexpr int kKickMin = 16;       // 0.5 s at least, otherwise dropped
     // 2026-11-27: a trick popped in mid-air (late flip) is short: 0.23-0.52 s to the ground in the logs
     static constexpr int kAirPopMin = 5;
+    // 2026-12-07 (owner: a new OnFoot recording began with a frame too many): a move recorded in a loop starts the frame
+    // the game changes move, while the game still blends the previous one in (about 0.1 s: pelvis 3-4 cm per frame).
+    // Loop recordings (every ground move, crouch included) wait this long first; a landing and a trick do not (their
+    // first instant, the ground contact or the pop, matters).
+    static constexpr float kLoopSettle = 0.15f;
     static constexpr int kMaxBones = 256;
     static constexpr int kMaxPos = 32;
 
@@ -91,6 +96,7 @@ private:
     int frames_ = 0;
     int tail_ = -1;            // lot 5: frames recorded on the ground after a trick (-1: still in the air)
     float accum_ = 0.f;
+    float settle_ = 0.f;       // 2026-12-07: time left before a loop recording takes its first frame (kLoopSettle)
     int prevFig_ = 0;
     bool havePop_ = false;     // like the player: the first pop number seen only counts if a trick is on
     uint32_t pop_ = 0;

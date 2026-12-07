@@ -179,8 +179,9 @@ void EditorDoc::ApplyFigureDefaults(Clip& c, const FigureVariant& v) const {
     c.legsAfterCatch = v.state == ST_Trick && IsLateFlip(v.trick);
     // 2026-12-07 (owner, after the InwardHeel measures): the game copies about half of our leg edits (not the arms'),
     // so new clips counter it by default. Older clips keep what they have (field absent = off).
-    // Review 2026-12-07: measured on a trick in the air only (manuals react otherwise), so trick clips only until checked.
-    c.counterLegPull = v.state == ST_Trick;
+    // Review 2026-12-07: measured on a trick in the air only; the owner then chose it on for every new clip again (a
+    // manual looked better with it in game, same evening).
+    c.counterLegPull = true;
     if (!StateLoops(v.state)) {   // trick clip: a single pass, from the pop to the landing
         c.loop = false;
         c.hold = false;

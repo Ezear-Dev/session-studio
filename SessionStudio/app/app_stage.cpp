@@ -722,6 +722,7 @@ void App::ViewPanel() {
             ImGuizmo::SetGizmoSizeClipSpace(turn ? kRingSize : kArrowSize);
             if (ImGuizmo::Manipulate(view, proj, turn ? (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Z) : ImGuizmo::TRANSLATE, turn ? ImGuizmo::LOCAL : ImGuizmo::WORLD, m)) {
                 if (!dragCheckpointed_) { doc_.Checkpoint(knee ? "knee" : turn ? "foot turn" : "foot"); dragCheckpointed_ = true; if (!knee && !turn) doc_.BoardKneeLockBegin(side, t_); }
+                if (!knee) boardDragSide_ = side;
                 const float target[3] = {m[12], -m[13], m[14]};
                 bool ok = true;
                 if (knee) ok = doc_.BoardKneeToward(side, target, t_);
@@ -840,7 +841,12 @@ void App::ViewPanel() {
         }
         usingGizmo = ImGuizmo::IsUsing();
     }
-    if (!usingGizmo) { dragCheckpointed_ = false; rollLock_ = 0; doc_.BoardKneeLockEnd(); }
+    if (!usingGizmo) {
+        // 2026-12-07 (owner): a held manual keeps a board slide / turn as leg keys once the arrow is released
+        if (boardDragSide_ >= 0 && dragCheckpointed_) doc_.SettleBoardSlide(boardDragSide_, t_);
+        boardDragSide_ = -1;
+        dragCheckpointed_ = false; rollLock_ = 0; doc_.BoardKneeLockEnd();
+    }
 
     // ImGuizmo remembers where its last handle was: it only counts when a handle was drawn this frame (else, once nothing
     // is selected, clicks there would be ignored)

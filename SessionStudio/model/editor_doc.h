@@ -250,6 +250,9 @@ public:
     void ResetFeet();   // the game's feet: board settings, their keys and the leg keys removed (one undo step)
     bool BoardKneeToward(int side, const float target[3], float t);
     bool BoardKneeSet(int side, float deg, float t);   // the same knee turn by its value (inspector slider)
+    // 2026-12-07: a board gesture ended on a held Manual / Nose Manual: its slide and turn become leg keys, the foot stays
+    // attached (the pose does not change); false if nothing was done
+    bool SettleBoardSlide(int side, float t);
     bool BoardFootTo(int side, const float target[3], float t);
     bool BoardFootTurnTo(int side, Quat footComp, float t);
     // 2026-12-05 (owner: the rings spun out of control): the ring is built on the turn axis and adds its own step each

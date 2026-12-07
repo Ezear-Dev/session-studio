@@ -89,10 +89,10 @@ TEST(counter_leg_pull_is_on_for_new_clips_only) {
     CHECK(!d.clip().counterLegPull);
     d.Undo();
     CHECK(d.clip().counterLegPull);
-    // review 2026-12-07: only measured on a trick in the air, so other new clips (a manual) keep it off
+    // owner 2026-12-07: on for every new clip (a manual too)
     v.state = ST_Manual; v.trick.clear();
     d.NewClip(v);
-    CHECK(!d.clip().counterLegPull);
+    CHECK(d.clip().counterLegPull);
     // an older clip file without the field stays off
     CHECK(!ParsePull("").counterLegPull);
 }

@@ -235,7 +235,8 @@ void FigureRecorder::Start(const GameState& gs, bool loops, const Quat* locals, 
     tail_ = -1;
     accum_ = 0.f;
     boardHole_ = false;
-    Sample(gs, locals, pos);
+    settle_ = loops && !gs.landing ? kLoopSettle : 0.f;
+    if (settle_ <= 0.f) Sample(gs, locals, pos);
 }
 
 void FigureRecorder::Tick(const GameState& gs, const Quat* gameLocals, const float (*gamePos)[3], int bones, float dt) {
@@ -256,7 +257,10 @@ void FigureRecorder::Tick(const GameState& gs, const Quat* gameLocals, const flo
         if (!activeLoops_ && tail_ < 0 && (!gs.kickflip || frames_ >= kKickMax)) tail_ = 0;
         const bool stop = activeLoops_ ? (gs.figId != active_ || gs.kickflip) : (newPop || (tail_ >= 0 && (gs.kickflip || tail_ >= kGroundTail || gs.onFoot || gs.walking || gs.running)));
         if (stop) Finish();
-        else {
+        else if (settle_ > 0.f) {   // the game still blends the previous move in: the first frame comes after it
+            settle_ -= dt;
+            if (settle_ <= 0.f) { accum_ = 0.f; Sample(gs, gameLocals, gamePos); }
+        } else {
             accum_ += dt;
             const int cap = activeLoops_ ? kMaxFrames : (tail_ < 0 ? kKickMax : kTrickFrames);
             while (accum_ >= kStep && frames_ < cap && (tail_ < 0 || tail_ < kGroundTail)) {

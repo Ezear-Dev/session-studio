@@ -160,3 +160,22 @@ TEST(recorder_only_wanted_figures) {
     Run(r, GS(false, false), 0.1f);
     CHECK(r.TakeFinished(out, id) && id == 2);
 }
+
+// 2026-12-07 (owner: a new OnFoot recording began with a frame too many, the game's blend from the previous move): a
+// loop recording takes its first frame kLoopSettle after the move starts; a landing starts at once
+TEST(figure_loop_recording_waits_for_the_blend) {
+    FigureRecorder r; r.Reset(kBones);
+    GameState idle = GS(false, false);
+    Run(r, idle, 0.2f);
+    const float t0 = Run(r, GS(true, false), 3.5f, 1.f);   // manual: starts at t = 1, poses Pose(t)
+    Run(r, idle, 0.1f, t0);                                 // the move ends: written
+    FigureRec rec; int id = 0;
+    CHECK(r.TakeFinished(rec, id) && id == 1);
+    if (rec.frames.size() < (size_t)kBones) return;
+    // the first frame is the pose about kLoopSettle after the start, not the one of the first frame of the move
+    const auto atStart = Pose(1.f), settled = Pose(1.f + FigureRecorder::kLoopSettle);
+    const float dStart = std::fabs(QDot(rec.frames[10], atStart[10])), dSettled = std::fabs(QDot(rec.frames[10], settled[10]));
+    std::printf("loop recording: first frame %s the settled pose\n", dSettled > dStart ? "nearer" : "NOT nearer");
+    CHECK(dSettled > dStart);
+    CHECK(std::fabs(QDot(rec.frames[10], settled[10])) > 0.9999f);
+}

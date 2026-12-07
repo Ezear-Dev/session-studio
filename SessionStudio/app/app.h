@@ -259,6 +259,7 @@ private:
     bool autoKey_ = true;                 // P6: a key is set as soon as a gesture ends
     bool autoKeyFailed_ = false;          // the last automatic key could not be set (no retry until a new change)
     bool dragCheckpointed_ = false;
+    int boardDragSide_ = -1;   // 2026-12-07: the foot a board slide / turn gesture moved (settled into leg keys at release)
     int camDrag_ = -1;
     float t_ = 0.f;
     bool playing_ = false;
