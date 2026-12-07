@@ -691,8 +691,9 @@ int EditorDoc::SeedKeys() {
 }
 
 // ------------------------------------------------------------------ "Feet snap the board" on / off (2026-12-05)
-bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out, bool keepTracks) {
+bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out, bool keepTracks, float* kneeOut) {
     bool exact = true;
+    if (kneeOut) *kneeOut = 0.f;
     const BoardFeet none;
     std::vector<FTr> seen, base;
     ComponentPose(at, seen, false);
@@ -709,6 +710,7 @@ bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, K
     const Quat qf = TrQ(seen[ft]);
     if (moved) {   // the pelvis offset keeps the feet: reach the same ankle and knee from the unmoved hip
         const float ankle[3] = {seen[ft].px, seen[ft].py, seen[ft].pz}, knee[3] = {seen[ca].px, seen[ca].py, seen[ca].pz};
+        std::vector<FTr> posed;   // the last try, after the pelvis move
         // the knee side is found by trying: turn the solved chain about hip -> ankle, apply the offset and
         // keep the turn that brings the knee nearest (every 10 deg, then ever finer around the best)
         auto miss = [&](float swivel, Quat& a, Quat& b) {
@@ -729,7 +731,9 @@ bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, K
             ApplyPelvisOffset(p.data(), (int)p.size(), rig_, off);
             ApplyPelvisRotation(p.data(), (int)p.size(), rig_, rot);
             const float x = p[ca].px - knee[0], y = p[ca].py - knee[1], z = p[ca].pz - knee[2];
-            return x * x + y * y + z * z;
+            const float d2 = x * x + y * y + z * z;
+            posed = std::move(p);
+            return d2;
         };
         float best = 0.f, bestMiss = 1e30f;
         for (float step = 10.f, from = -180.f, to = 180.f; step > 0.01f; from = best - step, to = best + step, step *= 0.2f)
@@ -743,6 +747,50 @@ bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, K
         const float hipAt[3] = {base[th].px, base[th].py, base[th].pz}, kneeAt[3] = {base[ca].px, base[ca].py, base[ca].pz};
         if (len(ankle, base[th]) > len(hipAt, base[ca]) + len(kneeAt, base[ft]) - 0.02f) exact = false;
         miss(best, qt, qc);
+        // 2026-12-06 (owner clip BS Smith _5): a nearly straight leg under a far moved and turned pelvis cannot put the
+        // knee on every side with leg keys. The clip's knee turn (applied after the pelvis, as ApplyKneeOut) completes
+        // them; without it (kneeOut null) or beyond its range, say so
+        float twistAxis[3] = {0.f, 0.f, 1.f}, kneeTurn = 0.f;
+        if (bestMiss > 0.2f * 0.2f) {
+            const FTr &H = posed[th], &K = posed[ca], &F = posed[ft], &O = posed[rig_.thigh[1 - s]];
+            float u[3] = {F.px - H.px, F.py - H.py, F.pz - H.pz};
+            const float l = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+            float v[3] = {K.px - H.px, K.py - H.py, K.pz - H.pz}, w[3] = {knee[0] - H.px, knee[1] - H.py, knee[2] - H.pz};
+            if (kneeOut && l > 1.f) {
+                for (float& x : u) x /= l;
+                const float vu = v[0] * u[0] + v[1] * u[1] + v[2] * u[2], wu = w[0] * u[0] + w[1] * u[1] + w[2] * u[2];
+                for (int k = 0; k < 3; k++) { v[k] -= vu * u[k]; w[k] -= wu * u[k]; }
+                const float c[3] = {v[1] * w[2] - v[2] * w[1], v[2] * w[0] - v[0] * w[2], v[0] * w[1] - v[1] * w[0]};
+                const float rad = std::atan2(c[0] * u[0] + c[1] * u[1] + c[2] * u[2], v[0] * w[0] + v[1] * w[1] + v[2] * w[2]);
+                // ApplyKneeOut's sign: + moves the knee away from the other leg
+                const float t[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                const float sign = t[0] * (H.px - O.px) + t[1] * (H.py - O.py) + t[2] * (H.pz - O.pz) < 0.f ? -1.f : 1.f;
+                const float deg = rad * 57.29578f * sign;
+                // what is left once turned: the ankle and the knee's distance to the hip are not changed by it
+                const float lv = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), lw = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+                if (std::fabs(deg) <= kKneeOutMax && std::fabs(lv - lw) < 0.2f && std::fabs(vu - wu) < 0.2f) {
+                    *kneeOut = deg;
+                    kneeTurn = rad;
+                    for (int k = 0; k < 3; k++) twistAxis[k] = u[k];
+                } else exact = false;
+            } else exact = false;
+        }
+        // the thigh and shin turned about their own length (no joint moves) as they were seen
+        const float half = 0.5f * kneeTurn, sn = std::sin(half);
+        const Quat turned{twistAxis[0] * sn, twistAxis[1] * sn, twistAxis[2] * sn, std::cos(half)};
+        auto twist = [&](int bone, int child, Quat& q) {
+            float axis[3] = {base[child].px - base[bone].px, base[child].py - base[bone].py, base[child].pz - base[bone].pz};
+            QRotVec(QInv(TrQ(base[bone])), axis[0], axis[1], axis[2]);
+            const float l = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+            if (l < 1.f) return;
+            for (float& x : axis) x /= l;
+            const Quat e = QMul(QInv(QNorm(QMul(turned, TrQ(posed[bone])))), TrQ(seen[bone]));
+            const float d = e.x * axis[0] + e.y * axis[1] + e.z * axis[2];
+            if (d * d + e.w * e.w < 1e-6f) return;
+            q = QNorm(QMul(q, QNorm(Quat{axis[0] * d, axis[1] * d, axis[2] * d, e.w})));
+        };
+        twist(th, ca, qt);
+        twist(ca, ft, qc);
     }
     auto keyOf = [&](int bone, Quat local) {
         if (bone >= 0) out.push_back({bone, Key{tau, KeyFor(bone, keepTracks ? TrackIndex(bone) : -1, QNorm(local), at), true}});   // -1: weight 1
@@ -759,8 +807,13 @@ bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, K
 bool EditorDoc::FreeSide(int side, float t) const {
     if (side < 0 || side > 1 || !(clip_.states & ST_Grind) || !rig_.Ok()) return false;
     if (!clip_.boardFeet.snap) return true;
-    if (FeetAt(t).Side(side)) return false;   // attached
-    for (const Track& tr : clip_.tracks) if (LegSide(tr.index) == side && IsLegBone(tr.bone)) return true;
+    const BoardFeet f = FeetAt(t);
+    bool legKeys = false;
+    for (const Track& tr : clip_.tracks) legKeys = legKeys || (LegSide(tr.index) == side && IsLegBone(tr.bone));
+    // a knee turn alone over leg keys completes a free leg (SetFeetSnap), it does not attach the foot
+    const bool kneeOnly = !f.placed[side] && f.slide[side][0] == 0.f && f.slide[side][1] == 0.f && f.turn[side] == 0.f && f.lift[side] == 0.f && f.roll[side] == 0.f;
+    if (f.Side(side) && !(legKeys && kneeOnly)) return false;   // attached
+    if (legKeys) return true;
     return false;   // untouched: the game's foot, moved by the board handles as before
 }
 
@@ -889,6 +942,7 @@ bool EditorDoc::SetFeetSnap(bool on, float t) {
     // what is seen with the board settings, at the instants the clip is keyed (0 and the one shown included)
     struct Baked { int bone; float t; Quat key; };
     std::vector<Baked> keys;
+    std::vector<std::pair<float, float>> knees[2];   // per side: (key time, knee turn the leg keys could not give)
     const bool had[2] = {clip_.boardFeet.Side(0) || !clip_.feetA[0].empty(), clip_.boardFeet.Side(1) || !clip_.feetA[1].empty()};
     if (rig_.Ok() && HasBoardFeet(clip_)) {
         std::vector<float> times{0.f};
@@ -903,7 +957,9 @@ bool EditorDoc::SetFeetSnap(bool on, float t) {
             for (int s = 0; s < 2; s++) {
                 if (!had[s]) continue;
                 std::vector<std::pair<int, Key>> out;
-                if (!BakeLeg(s, at, tau, out, false)) exact = false;
+                float knee = 0.f;
+                if (!BakeLeg(s, at, tau, out, false, &knee)) exact = false;
+                knees[s].push_back({tau, knee});
                 for (auto& k : out) keys.push_back(Baked{k.first, tau, k.second.q});
             }
         }
@@ -916,6 +972,17 @@ bool EditorDoc::SetFeetSnap(bool on, float t) {
     clip_.boardFeet = BoardFeet{};
     clip_.boardFeet.snap = false;
     for (int s = 0; s < 2; s++) { clip_.feetA[s].clear(); clip_.feetB[s].clear(); clip_.feetC[s].clear(); }
+    for (int s = 0; s < 2; s++) {
+        bool used = false;
+        for (const auto& k : knees[s]) used = used || std::fabs(k.second) >= 1e-3f;
+        if (!used) continue;
+        if (IsHold()) { clip_.boardFeet.knee[s] = knees[s].front().second; continue; }
+        for (const auto& k : knees[s]) {
+            clip_.feetA[s].push_back(PosKey{k.first, {k.second, 0.f, 0.f}, true});
+            clip_.feetB[s].push_back(PosKey{k.first, {0.f, 0.f, 0.f}, true});
+            clip_.feetC[s].push_back(PosKey{k.first, {1.f, 0.f, 0.f}, false});
+        }
+    }
     for (const Baked& k : keys) {
         int i = TrackIndex(k.bone);
         if (i < 0) {

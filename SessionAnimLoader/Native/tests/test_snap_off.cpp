@@ -526,3 +526,60 @@ TEST(step3b_free_knee_pulled_where_it_is_does_not_move) {
     d.ComponentPose(0.f, b, false);
     CHECK(D(a[knee], b[knee]) < 0.5f && D(a[foot], b[foot]) < 0.5f);
 }
+
+// 2026-12-06 (owner clip BS Smith _5): under a far moved and turned pelvis, leg keys alone cannot put the knee back:
+// the knee turn of the clip completes them, and the thigh and shin keep their twist
+namespace {
+float TurnGap(const std::vector<FTr>& a, const std::vector<FTr>& b) {   // degrees, thighs and calves
+    float g = 0.f;
+    for (const char* n : {"AMXX_L_Thigh", "AMXX_L_Calf", "AMXX_R_Thigh", "AMXX_R_Calf"}) {
+        const FTr &x = a[RIdx(n)], &y = b[RIdx(n)];
+        const float d = std::fabs(x.qx * y.qx + x.qy * y.qy + x.qz * y.qz + x.qw * y.qw);
+        g = std::fmax(g, 2.f * std::acos(std::fmin(d, 1.f)) * 57.29578f);
+    }
+    return g;
+}
+}   // namespace
+
+TEST(snap_off_keeps_the_knee_under_a_moved_pelvis) {
+    int completed = 0;
+    for (const bool hold : {true, false})
+        for (const float knee : {-42.f, -20.f, 25.f}) for (const float down : {-8.f, -14.f, -20.f}) {
+            EditorDoc d;
+            CHECK(Open(d));
+            if (!hold) d.SetHold(false, 0.f);
+            d.clip().boardFeet.knee[0] = knee;
+            d.clip().pelvis.push_back(PosKey{0.f, {5.f, 2.f, down}, true});
+            d.clip().pelvisRot.push_back(PosKey{0.f, {3.75f, -0.8f, 23.f}, true});
+            std::vector<FTr> before, after;
+            d.ComponentPose(0.f, before, false);
+            const bool exact = d.SetFeetSnap(false, 0.f);
+            d.ComponentPose(0.f, after, false);
+            std::printf("moved pelvis, knee %.0f hold %d: exact %d, %.3f cm %.2f deg\n", knee, (int)hold, (int)exact, LegGap(before, after), TurnGap(before, after), d.FeetAt(0.f).knee[0]);
+            if (!exact) continue;
+            CHECK(LegGap(before, after) < 0.2f);
+            CHECK(TurnGap(before, after) < 1.f);
+            if (!HasBoardFeet(d.clip())) continue;
+            completed++;
+            std::string err;
+            const std::string text = d.SaveText(err);
+            Clip back;
+            CHECK(ParseClip(text, "g", back, err) && !back.boardFeet.snap && EvalBoardFeet(back, 0.f, true).Any());
+            // the foot still goes where it is dragged
+            const int foot = RIdx("AMXX_L_Foot");
+            const float target[3] = {after[foot].px - 3.f, after[foot].py, after[foot].pz + 6.f};
+            d.IkBegin(foot, 0.f);
+            CHECK(d.IkMoveJoint(foot, target, false, true, 0.f));
+            d.IkEnd();
+            d.CommitKey(0.f);
+            d.ComponentPose(0.f, after, false);
+            CHECK(std::fabs(after[foot].px - target[0]) + std::fabs(after[foot].pz - target[2]) < 1.f);
+            // switching the snap on again moves nothing and the leg stays free
+            std::vector<FTr> now;
+            d.SetFeetSnap(true, 0.f);
+            d.ComponentPose(0.f, now, false);
+            CHECK(LegGap(after, now) < 0.01f);
+            if (hold) CHECK(!d.BoardLeg(foot));
+        }
+    CHECK(completed > 0);
+}

@@ -414,7 +414,7 @@ private:
     bool FreeLeg(int bone) const;   // a leg bone of a free foot at editT_
     // leg keys giving what is seen at time "at" for side s (keyed at tau); false if the ankle can not be kept exactly
     // keepTracks: the keys go into the existing tracks (their weight counts), else into new ones (weight 1)
-    bool BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out, bool keepTracks);
+    bool BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out, bool keepTracks, float* kneeOut = nullptr);
     float editT_ = 0.f;
     bool detached_ = false;
 

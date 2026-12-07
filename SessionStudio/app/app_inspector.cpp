@@ -224,7 +224,7 @@ void App::InspectorBoardFeet() {
     bool snap = f.snap;
     if (ui::Switch("##feetsnap", &snap, "Feet snap the board")) {
         if (doc_.HasPending()) Status("set or discard the pending change first (K)");
-        else if (!doc_.SetFeetSnap(snap, t_)) Status("a leg is at the end of its reach (pelvis moved): check that foot, Ctrl+Z to go back");
+        else if (!doc_.SetFeetSnap(snap, t_)) Status("a knee or foot could not be kept exactly (pelvis moved far): check that leg, Ctrl+Z to go back");
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "On (default): pick a knee or a foot in the view; the feet slide, turn, lift and roll on the board and stay on it.\nPull a foot well above the board or off its edge: it comes free. Bring a free foot near the deck: it attaches.\nHeld pose: the same all the time. Not held: keyed at the playhead.\nOff: pose the feet and knees freely, with keys, like the hands. They stay where you see them now.\nTurning it on again keeps your pose.\nThe game stays the real test: other mods move the body during grinds.");
     ImGui::TextDisabled("%s", f.snap ? "Pick a knee or a foot in the view." : "Feet are free: pick a foot or a knee, drag it.");
