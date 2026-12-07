@@ -30,6 +30,7 @@
 /notes/
 # the owner's and the agent's own project files (owner, 2026-11-28; older commits still hold them)
 /CLAUDE.md
+/AGENTS.md
 /PROJECT_STATUS.md
 /DEVELOPMENT_LOG.md
 /tester-package/

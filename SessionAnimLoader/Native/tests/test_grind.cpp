@@ -58,9 +58,9 @@ TEST(grind_new_clip_is_a_held_pose) {
     doc.NewClip(v);
     CHECK(doc.clip().hold);
     CHECK(doc.clip().loop);
-    FigureVariant m; m.state = ST_Manual;
+    FigureVariant m; m.state = ST_Riding;
     doc.NewClip(m);
-    CHECK(!doc.clip().hold);   // the other loops are unchanged
+    CHECK(!doc.clip().hold);   // riding, walking... stay animated loops
 }
 
 TEST(grind_board_feet_field) {

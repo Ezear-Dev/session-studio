@@ -481,7 +481,7 @@ void App::Proceed() {
             break;
         case Ask::Play:   // at the end: from the start (of the trick, on one timeline)
             if (hasComp_) { if (SharedT() >= Parts().Total() - 1e-4f) SetShared(0.f); }
-            else if (t_ >= doc_.clip().duration - 1e-4f) t_ = 0.f;
+            else if (doc_.HeldTrickPose() || t_ >= doc_.clip().duration - 1e-4f) t_ = 0.f;   // held: the whole move
             playing_ = true;
             break;
         case Ask::ChangeFigure: {
@@ -557,6 +557,7 @@ void App::Frame(float dt) {
     if (scanAge_ > 2.f) { scanAge_ = 0.f; ScanFolder(); }
 
     const Clip& c = doc_.clip();
+    doc_.lockKnee = lockKnee_;
     if (doc_.HasPending()) playing_ = false;   // time never moves under a pending change
     if (playing_ && hasComp_) {   // 2026-11-27: the trick, then its landing; the loop goes back to the trick's start
         int part = inLanding_ ? 1 : 0;
@@ -565,13 +566,15 @@ void App::Frame(float dt) {
         if ((part == 1) != inLanding_) SwapParts();
         t_ = local;
         if (!run) playing_ = false;
-    } else if (playing_ && doc_.EffectiveDrive() != Drive::ManualRatio) {
+    } else if (playing_ && doc_.CanPlay()) {
         t_ += dt * playSpeed_;
         // 2026-11-25: "Loop" replays a one-shot clip in the editor only (the clip file is unchanged)
         if (t_ > c.duration) { if ((doc_.LoopsInTime() || loopPreview_) && c.duration > 0.f) t_ = std::fmod(t_, c.duration); else { t_ = c.duration; playing_ = false; } }
     }
     if (originPlaying_ && doc_.FigureDuration() > 0.f) originT_ = std::fmod(originT_ + dt * playSpeed_, doc_.FigureDuration());
-    if (doc_.EffectiveDrive() == Drive::ManualRatio) t_ = ClipTime(c, 0.f, doc_.SimulatedRatio());
+    // a held grind / ground trick is edited at the middle of the move; only Play shows the other instants
+    if (doc_.HeldTrickPose()) { if (!playing_) t_ = doc_.HeldViewTime(); }
+    else if (doc_.EffectiveDrive() == Drive::ManualRatio) t_ = ClipTime(c, 0.f, doc_.SimulatedRatio());
 
     if (wantClose_) { wantClose_ = false; Request(Ask::Close); }
     PollGame(dt);

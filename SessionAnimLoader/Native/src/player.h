@@ -136,6 +136,8 @@ private:
         float pelRot[3];           // 2026-12-06: pelvis rotation (rotation vector)
         BoardFeet feet;            // v0.32: the clip's boardFeet, as written (kept when frozen)
         Mode mode;
+        bool counterLegPull;       // 2026-12-07: the clip's play.counterLegPull, kept when frozen (review: a frozen layer
+                                   // played its leg keys at full strength during its fade out)
         // 2026-11-26 multiplayer
         uint32_t netId, netHash;   // of the clip the layer started with (kept when frozen)
         float tEval;               // clip time of the last EvalLayer (sent)

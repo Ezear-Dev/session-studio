@@ -7,6 +7,10 @@ namespace {
 constexpr float kMasterFade = 0.25f;
 constexpr float kFrozenFade = 0.30f;
 constexpr float kLegFade = 0.12f;   // leg weight ramp down after the catch
+// 2026-12-07 (clip.h, counterLegPull): pull of the game's own leg toward our last pose, least squares on the InwardHeel
+// dumps (thigh 0.42, calf 0.48, foot 0.45). Steady state: shown = game + k * key / (1 - pull), so k = 1 - pull.
+constexpr float kLegPull = 0.45f;
+constexpr float kLegPullKeep = 1.f - kLegPull;
 constexpr float kRestartBlend = 0.15f;   // minimum fade in when a new pop restarts a running trick
 
 float Rate(float seconds) { return seconds > 1e-4f ? 1.f / seconds : 1e9f; }
@@ -209,7 +213,7 @@ void Player::StartLayer(const Clip* c, bool mirrored, uint64_t mirrorStamp, bool
     L.pel[0] = L.pel[1] = L.pel[2] = 0.f;
     L.pelRot[0] = L.pelRot[1] = L.pelRot[2] = 0.f;
     L.feet = BoardFeet{};
-    L.mode = c->mode;
+    L.mode = c->mode; L.counterLegPull = c->counterLegPull;
     L.netId = c->netId; L.netHash = c->netHash;
     L.tEval = 0.f; L.netT = L.netW = L.netSpeed = L.netWSpeed = 0.f; L.netHave = false;
     L.tFixed = L.wFixed = L.legFixed = -1.f;
@@ -230,7 +234,7 @@ void Player::EvalLayer(Layer& L, const GameState& gs) {
     }   // looping only concerns the time drive
     if (L.tFixed >= 0.f) t = L.tFixed;   // 2026-11-26: remote layer, time given by the peer
     L.tEval = t;
-    L.mode = c->mode;
+    L.mode = c->mode; L.counterLegPull = c->counterLegPull;
     if (L.trick) L.legW = c->legsAfterCatch ? 1.f : legW_;   // v0.28: a clip may keep its legs after the catch
     L.nKeys = 0;
     for (auto& tr : c->tracks) {
@@ -498,7 +502,10 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             const int b = L.bone[k];   // index after mirroring: the mask follows the bone actually written
             const float w = lw * L.boneW[k] * (leg_[b] ? legMul : 1.f);
             if (w <= 0.f) continue;
-            if (L.mode == Mode::Additive) local_[b] = QNorm(QMul(local_[b], QSlerp(QIdent, L.key[k], w)));
+            // 2026-12-07 play.counterLegPull: the game pulls its own leg toward what we showed, so the leg keys are
+            // played weaker (only the angle: the leg chain weight below stays w)
+            const float wa = (L.mode == Mode::Additive && leg_[b] && L.counterLegPull) ? w * kLegPullKeep : w;
+            if (L.mode == Mode::Additive) local_[b] = QNorm(QMul(local_[b], QSlerp(QIdent, L.key[k], wa)));
             else local_[b] = QSlerp(local_[b], L.key[k], w);
             dirty_[b] = true;
             any = true;
@@ -679,7 +686,7 @@ int Player::ApplyRemote(FTr* cs, int n, const ClipSet* set, const NetFrame& f, f
         L.clock = 0.f; L.tPlay = 0.f; L.tc = TrickClock{}; L.grounded = false;
         L.w = L.target = 1.f; L.rate = 0.f; L.legW = 1.f;
         L.nKeys = 0; L.hasPel = false; L.pel[0] = L.pel[1] = L.pel[2] = 0.f; L.feet = BoardFeet{};
-        L.mode = c->mode;
+        L.mode = c->mode; L.counterLegPull = c->counterLegPull;
         L.netId = c->netId; L.netHash = c->netHash; L.netHave = false;
         const bool loops = LayerLoops(*c, r.trick, r.dis);
         const float len = loops ? LoopLength(*c) : c->duration;

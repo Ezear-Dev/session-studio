@@ -25,6 +25,9 @@ struct BoardPose {
 // 2026-12-05, set in game (owner): a test at 3.7 (0.3 cm under the feet-based 4.0, toward the physics box) left the flat
 // sole at the limit, maybe a hair too low; 3.8 is the value the owner confirmed ("perfect", with kTipHeelUpDrop, pelvis.h).
 constexpr float kDeckTopOverFlipper = 3.8f;
+// 2026-12-07 (owner, manuals: "raise the foot very slightly, 0.2 cm"): the snapped soles rest this much over the deck's
+// surface. Only the feet: the deck (kDeckTopOverFlipper, the Studio's drawn board) does not move.
+constexpr float kSoleOverDeck = 0.2f;
 // the deck's profile along its length (x = cm from the deck's middle, + toward the nose): the height of the surface over
 // its flat part, and its slope. Past kick*Start the surface bends up over kick*Bend cm (its slope growing evenly), then
 // rises kick*Rise cm per cm. 2026-12-05 (owner: in the Studio the back foot did not follow the tail), fitted offline on

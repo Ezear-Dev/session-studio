@@ -177,6 +177,10 @@ void EditorDoc::ApplyFigureDefaults(Clip& c, const FigureVariant& v) const {
     c.hold = false;   // user 2026-11-25: a held pose has no life; animated loops by default, hold is an option
     // 2026-11-27: late flips raise the catch almost at once, so their clips keep the legs after it by default
     c.legsAfterCatch = v.state == ST_Trick && IsLateFlip(v.trick);
+    // 2026-12-07 (owner, after the InwardHeel measures): the game copies about half of our leg edits (not the arms'),
+    // so new clips counter it by default. Older clips keep what they have (field absent = off).
+    // Review 2026-12-07: measured on a trick in the air only (manuals react otherwise), so trick clips only until checked.
+    c.counterLegPull = v.state == ST_Trick;
     if (!StateLoops(v.state)) {   // trick clip: a single pass, from the pop to the landing
         c.loop = false;
         c.hold = false;
@@ -189,9 +193,10 @@ void EditorDoc::ApplyFigureDefaults(Clip& c, const FigureVariant& v) const {
         if (v.state == ST_Trick || v.state == ST_Landing) SetClipExtraBool(c, "lockEnds", true);
     }
     // 2026-12-04 (owner): a grind clip is ready to pose: a held pose, as long as the recording
-    if (v.state == ST_Grind) {
+    // 2026-12-07 (owner): the same for manuals, nose manuals and powerslides
+    if (v.state & kHeldTrickStates) {
         c.hold = true;
-        if (HasFigure() && variant_ == v && FigureDuration() > 0.f) c.duration = FigureDuration();
+        if (v.state == ST_Grind && HasFigure() && variant_ == v && FigureDuration() > 0.f) c.duration = FigureDuration();
     }
     // 2026-11-25: walking follows the game's steps: one clip = one stride of the recording (cycle drive)
     if ((v.state == ST_Walking || v.state == ST_Running) && HasFigure() && variant_ == v && hasCycle_) {   // running too
@@ -716,6 +721,12 @@ void EditorDoc::CheckpointState(const State& before, const char* label) {
 }
 
 // ------------------------------------------------------------------ held pose, loop seam
+float EditorDoc::HeldViewTime() const {
+    float d = clip_.duration;
+    if (HasFigure() && FigureDuration() > 0.f) d = std::min(d, FigureDuration());
+    return std::max(0.f, 0.5f * d);
+}
+
 float EditorDoc::KeyTime(float t) const {
     if (HasDismount() && t >= LoopLength(clip_) - kKeyEps) return t;   // 2026-11-25: the dismount part is not looped nor held
     if (IsHold()) return 0.f;

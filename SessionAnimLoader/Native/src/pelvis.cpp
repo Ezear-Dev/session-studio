@@ -266,7 +266,7 @@ void ConformFoot(FTr* cs, int n, const PelvisRig& r, int s, const BoardPose& b, 
     auto gap = [&](const float p[3]) {   // over the deck's surface (its top: kDeckTopOverFlipper over the Flipper, + kick)
         const float x = (p[0] - b.p[0]) * dx[0] + (p[1] - b.p[1]) * dx[1] + (p[2] - b.p[2]) * dx[2];
         const float z = (p[0] - b.p[0]) * up[0] + (p[1] - b.p[1]) * up[1] + (p[2] - b.p[2]) * up[2];
-        return z - kDeckTopOverFlipper - DeckKick(x);
+        return z - kDeckTopOverFlipper - kSoleOverDeck - DeckKick(x);   // the soles kSoleOverDeck over it (board.h)
     };
     {   // after the roll: the heel where the foot took it, the forward flat on the deck again
         float p[3] = {heelL[0], heelL[1], heelL[2]};

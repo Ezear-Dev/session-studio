@@ -38,6 +38,7 @@ EditorDoc CDoc(int figure, const char* figName, bool phases = false) {
     CHECK(d.LoadSkeleton(SkeletonToJson(s), err));
     CHECK(d.LoadFigure(FigureToJson(CFig(figName, phases)), err));
     d.NewClip(figure);
+    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     d.clip().duration = 1.f;
     return d;
 }

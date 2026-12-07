@@ -25,5 +25,13 @@ bool AimBone(const FTr& bone, const FTr& child, const float target[3], Quat& out
 // (owner: the foot ring flung the foot to its limit)
 float TwistAboutDeg(Quat q, const float axis[3]);
 
+// "Lock knee" (2026-12-07): the knee (fore) does not move; only the shin turns about it, so the ankle goes to the point
+// nearest the target on the ball of radius = shin length around the knee. The knee stays a hinge: the thigh turns
+// about its own length (the knee does not move) at most kLockTwistMax, the leg bends between kLockBendMin and
+// kLockBendMax and never backwards. reached = where the ankle goes. false if the leg is degenerate.
+constexpr float kLockTwistMax = 60.f, kLockBendMin = 5.f, kLockBendMax = 150.f;
+bool SolveLockedKnee(const FTr& upper, const FTr& fore, const FTr& end, const float target[3], bool keepEndWorld,
+                     Quat& outUpper, Quat& outFore, Quat& outEnd, float reached[3]);
+
 bool SolveTwoBoneIK(const FTr& upper, const FTr& fore, const FTr& hand, const float target[3], float elbowDeltaDeg,
                     bool keepHandWorld, Quat& outUpper, Quat& outFore, Quat& outHand);

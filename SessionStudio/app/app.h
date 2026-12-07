@@ -266,6 +266,7 @@ private:
     bool originPlaying_ = false, originFocus_ = false;
     int ikSeenSel_ = -2;   // the bone the tool was last chosen for (a back, neck or head bone picked gives its rings first)
     bool ikMode_ = false, keepHand_ = false /* user 2026-11-25: off by default */, keepInPlace_ = true;
+    bool lockKnee_ = false;   // 2026-12-07: "Lock knee", given to the document each frame
     bool keepFoot_ = false, footInPlace_ = true;   // 2026-12-06: the same two options for the feet, apart from the hands
     // P6 lot 2 (ideas from Skate Style): limb bar / handles, the body follows the hand, pelvis offset
     static constexpr int kLimbs = 7;   // hand L, hand R, foot L, foot R, pelvis, head, chest

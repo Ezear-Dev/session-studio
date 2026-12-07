@@ -172,6 +172,7 @@ TEST(lot2_editor_pelvis_key) {
     CHECK(d.LoadSkeleton(SkelJson2(), err));
     CHECK(d.LoadFigure(FigJson2(), err));
     d.NewClip(FIG_NoseManual);
+    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     const int pel = d.PelvisBone();
     CHECK(pel == RIdx("AMXX_Pelvis"));
     std::vector<FTr> ghost, cs;
@@ -205,6 +206,7 @@ TEST(lot2_body_follows_hand) {
     CHECK(d.LoadSkeleton(SkelJson2(), err));
     CHECK(d.LoadFigure(FigJson2(), err));
     d.NewClip(FIG_NoseManual);
+    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     const int hand = RIdx("AMXX_L_Hand"), up = RIdx("AMXX_L_UpperArm"), fore = RIdx("AMXX_L_Forearm"), clav = RIdx("AMXX_L_Clavicle");
     const int sp3 = RIdx("AMXX_Spine3");
     std::vector<FTr> cs;
@@ -396,7 +398,7 @@ TEST(board_feet_snap_comes_in_with_the_grind_blend_in) {
         worstStep = std::fmax(worstStep, st);
         prev[0] = cs[lf].px; prev[1] = cs[lf].py; prev[2] = cs[lf].pz;
     }
-    const float gap = cs[lt].pz - gs.board.p[2] - kDeckTopOverFlipper;
+    const float gap = cs[lt].pz - gs.board.p[2] - kDeckTopOverFlipper - kSoleOverDeck;   // 2026-12-07: the soles kSoleOverDeck over the surface
     std::printf("board feet blend-in: first frame %.3f cm, worst step %.3f cm, ball over the deck at full weight %.2f cm\n", first, worstStep, gap);
     CHECK(first < 0.05f);           // no jump onto the deck on the first frame (before: about 1 cm)
     CHECK(worstStep < 0.25f);       // a smooth move over the blend-in
@@ -609,7 +611,7 @@ TEST(board_feet_stay_on_the_deck) {
     CHECK(ApplyBoardFeet(cs.data(), n, rig, f, &deck));
     {   // snapped: the heel (under the ankle, at the toe bone's level) on the deck's surface (2026-12-05: contact, no gap)
         const float h = rel(cs[lf], up) - rel(cs[rig.toe[0]], up), x = rel(cs[lf], dx);
-        CHECK_NEAR(rel(cs[lf], up) - h - kDeckTopOverFlipper - DeckKick(x), 0.0, 0.15);
+        CHECK_NEAR(rel(cs[lf], up) - h - kDeckTopOverFlipper - kSoleOverDeck - DeckKick(x), 0.0, 0.15);
     }
     float fx0[3], fx1[3];
     axis(TrQ(base[lf]), 0, fx0); axis(TrQ(cs[lf]), 0, fx1);
@@ -841,7 +843,7 @@ TEST(board_feet_follow_the_kick_and_rotation_handle) {
     CHECK(s1[0][0] > s0[0][0] + 5.f);   // it did move toward the nose
     // 2026-12-05 (owner: a contact, no offset): heel, ball and tip on the deck's surface (kDeckTopOverFlipper over the
     // Flipper), the tip point kTipSoleRise lower (the toe cap curves up)
-    const float want = kDeckTopOverFlipper;
+    const float want = kDeckTopOverFlipper + kSoleOverDeck;   // 2026-12-07: the soles 0.2 cm over the surface
     std::printf("feet snap: game ball %.2f cm over the deck top, snapped onto it\n", s0[1][1] - kDeckTopOverFlipper);
     CHECK_NEAR(s1[0][1], want, 0.15);
     CHECK_NEAR(s1[1][1], want, 0.15);
@@ -856,9 +858,9 @@ TEST(board_feet_follow_the_kick_and_rotation_handle) {
         CHECK(ApplyBoardFeet(c8.data(), n, rig, f, &deck));
         shoe(c8, u1);
         CHECK_NEAR(u0[1][1], kDeckTopOverFlipper + 2.f, 0.05);
-        CHECK_NEAR(u1[0][1], kDeckTopOverFlipper, 0.15);
-        CHECK_NEAR(u1[1][1], kDeckTopOverFlipper, 0.15);
-        CHECK_NEAR(u1[2][1], kDeckTopOverFlipper - kTipSoleRise, 0.15);
+        CHECK_NEAR(u1[0][1], want, 0.15);
+        CHECK_NEAR(u1[1][1], want, 0.15);
+        CHECK_NEAR(u1[2][1], want - kTipSoleRise, 0.15);
     }
     // the same after a turn of 50 degrees with that slide: the toes swing over another part of the deck
     BoardFeet tf = f; tf.turn[0] = 50.f;
@@ -1114,7 +1116,7 @@ TEST(board_feet_heel_lift_keeps_the_anchor) {
             out[1] = d[0] * dy[0] + d[1] * dy[1] + d[2] * dy[2];
             out[2] = d[0] * up[0] + d[1] * up[1] + d[2] * up[2] - kDeckTopOverFlipper - DeckKick(out[0]);
         };
-        const float gball = 0.f;   // 2026-12-05: the ball in contact with the surface; the anchor kTipSoleRise under it
+        const float gball = kSoleOverDeck;   // 2026-12-05: the ball in contact with the surface (2026-12-07: kSoleOverDeck over it); the anchor kTipSoleRise under it
         float ref[3] = {0.f, 0.f, 0.f}, refLift = 0.f;
         bool first = true, ok = true;
         for (float lift : {1.f, 10.f, 30.f, 60.f}) {
@@ -1285,7 +1287,7 @@ TEST(board_feet_back_foot_slid_off_the_tail_lies_flat) {
     CHECK(lean(base) < -10.f);                   // on the tail, the sole leaned with it
     CHECK(xm > -22.f);                           // slid onto the flat part (the tail starts at 24)
     CHECK(std::fabs(lean(cs)) < 1.f);            // and now lies flat on it
-    CHECK_NEAR(gb, 0.0, 0.15);                   // in contact
+    CHECK_NEAR(gb, kSoleOverDeck, 0.15);         // in contact (2026-12-07: kSoleOverDeck over the surface)
 }
 
 // 2026-12-05 (owner: the foot did not tilt with the nose / tail): a foot ACROSS the deck slid onto the kick rolls with it
@@ -1454,7 +1456,7 @@ TEST(board_feet_follow_the_local_surface) {
                 return std::asin(std::fmax(-1.f, std::fmin(1.f, dot(L, nn)))) * 57.29578f;
             };
             const float gballRaw = [&] { float x, y, g; const float b[3] = {base[lt].px, base[lt].py, base[lt].pz}; onDeck(b, x, y, g); return g; }();
-            const float gball = 0.f;   // 2026-12-05: contact (gballRaw: the game's own, printed below when far off)
+            const float gball = kSoleOverDeck;   // 2026-12-05: contact (2026-12-07: kSoleOverDeck over it; gballRaw: the game's own, printed below when far off)
             (void)gballRaw;
             float ref[3] = {0.f, 0.f, 0.f}, sideRef = 0.f, refLift = 0.f;
             bool first = true;

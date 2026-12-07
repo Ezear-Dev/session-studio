@@ -32,6 +32,7 @@ EditorDoc Ready() {
     CHECK(d.LoadSkeleton(SkeletonToJson(s), err));
     CHECK(d.LoadFigure(FigureToJson(r), err));
     d.NewClip(FIG_Manual);
+    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     return d;
 }
 // reachable target: 30 % of the way hand -> shoulder, then 6 cm lower

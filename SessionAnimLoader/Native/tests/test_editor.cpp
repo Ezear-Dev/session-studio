@@ -37,6 +37,7 @@ EditorDoc Ready(Mode m = Mode::Replace) {
     CHECK(d.LoadSkeleton(SkelJson(), err));
     CHECK(d.LoadFigure(FigJson(), err));
     d.NewClip(FIG_NoseManual);
+    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     d.SetMode(m);
     return d;
 }
@@ -175,6 +176,7 @@ TEST(editor_bad_figure_or_skeleton) {
     CHECK(!d.HasFigure());
     // without a recorded move, the editor stays usable: origin = identity
     d.NewClip(FIG_Manual);
+    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     CHECK(std::fabs(QDot(d.Edited(37, 0.3f), d.Edited(37, 0.3f)) - 1.f) < 1e-4f);
 }
 

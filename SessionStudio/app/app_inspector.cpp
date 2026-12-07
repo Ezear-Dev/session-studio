@@ -61,7 +61,12 @@ void App::InspectorCard(const ImVec2& pos, float w, float maxH) {
             ImGui::EndDisabled();
             if (ui::Button("Unlock the landing")) SetLandingLocked(false);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Make the landing of this trick yours: pose it after the ground contact.\nSave writes it with the trick (its own clip file).");
-        } else InspectorSelection();
+        } else {
+            const bool heldPlaying = playing_ && doc_.HeldTrickPose();   // as the handles of the view
+            ImGui::BeginDisabled(heldPlaying);
+            InspectorSelection();
+            ImGui::EndDisabled();
+        }
         ImGui::PopTextWrapPos();
     } else ImGui::PopStyleVar();
     ImGui::EndChild();
@@ -102,7 +107,16 @@ void App::InspectorSelection() {
             ImGui::Checkbox("chest follows the hand", &bodyFollow_);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("When you pull a hand far from the body, the shoulder and chest turn to help it.");
         }
-        if (doc_.IkChain(sel_, iu, ifo, ih)) {
+        if (doc_.BoardLeg(sel_)) {   // a foot on the board: its leg comes from the board, the knee turn is a clip setting
+            const int side = doc_.LegSide(sel_);
+            float knee = doc_.FeetAt(t_).knee[side];
+            const EditorDoc::State st = doc_.SaveState();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.f);
+            const bool changed = ImGui::SliderFloat("knee", &knee, -kKneeOutMax, kKneeOutMax, "%+.0f°");
+            if (ImGui::IsItemActivated()) doc_.CheckpointState(st, "knee");
+            if (changed) doc_.BoardKneeSet(side, knee, t_);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Turns the knee around the hip -> foot axis; the foot stays on the board.\n+ moves the knee away from the other leg.");
+        } else if (doc_.IkChain(sel_, iu, ifo, ih)) {
             const bool sliderOff = handle == IkJoint::Mid && !(legSel ? footInPlace_ : keepInPlace_);
             if (sliderOff) ImGui::BeginDisabled();
             if (!elbowActive_) elbowDeg_ = 0.f;
@@ -269,7 +283,12 @@ void App::InspectorClip() {
             if (doc_.HasPending()) Status("set or discard the pending change first (K)");
             else doc_.SetHold(h, t_);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A single pose, applied all the time over the game's animation\n(walking, pushing, riding...): nothing to loop. The time bar is only\nused to see the game animation. Unticked: keys over time, looping.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A single pose, applied all the time over the game's animation\n(walking, pushing, riding...): nothing to loop. The time bar is only\nused to see the game animation. Unticked: keys over time, looping.\nGrinds and manuals: you edit at the middle of the move, Play shows the movement.");
+    }
+    if (c.mode == Mode::Additive) {   // 2026-12-07 (owner, InwardHeel): play.counterLegPull
+        bool pull = c.counterLegPull;
+        if (ImGui::Checkbox("Counter the game's leg pull", &pull)) doc_.SetCounterLegPull(pull);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "In game, the skater's own leg moves toward the pose you add (measured on the Inward Heel),\nso leg changes show about twice as strong as here (arms are not affected).\nTicked: the mod plays your leg keys weaker, so the legs land about where you see them.\nOn by default for new trick clips (only measured there); other and older clips keep it off until you tick it.\nThe view here does not change. Needs a mod from 2026-12-07 or later; an older mod ignores it.");
     }
     if (FeetOnBoardKind(c.states)) InspectorBoardFeet();
     {   // 2026-12-06 (owner): what a pull keeps, for the whole studio (not saved in the clip)
@@ -279,7 +298,8 @@ void App::InspectorClip() {
             {"Hands stay in place", &keepInPlace_, "Pulling an elbow or a shoulder, the hand does not move.\nOff: the hand follows."},
             {"Hands keep their orientation", &keepHand_, "A pulled arm leaves the hand turned as it was.\nOff: the hand follows the forearm."},
             {"Feet stay in place", &footInPlace_, "Pulling a knee, the foot does not move.\nOff: the foot follows."},
-            {"Feet keep their orientation", &keepFoot_, "A pulled leg leaves the foot turned as it was.\nOff: the foot follows the shin."}};
+            {"Feet keep their orientation", &keepFoot_, "A pulled leg leaves the foot turned as it was.\nOff: the foot follows the shin."},
+            {"Lock knee", &lockKnee_, "Moving a foot, its knee stays where it is. The ankle can then only be one shin\nfrom the knee: a free foot moves on a ball around it, a foot on the board on a circle\nof the deck. Elsewhere it stops at the nearest point. The leg never bends backwards.\nOff: the knee follows the foot, as usual. Moving the pelvis still moves the knee."}};
         for (const Row& r : rows) {
             ImGui::Checkbox(r.label, r.value);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r.tip);

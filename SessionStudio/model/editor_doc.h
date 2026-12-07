@@ -77,6 +77,11 @@ public:
     }
     // 2026-11-25: the first key put after t = 0 also keys the start with the game's pose (off only in old tests)
     bool autoStartKey = true;
+    // "Lock knee" (2026-12-07, a studio setting, not saved in the clip): moving a foot leaves its knee where it is
+    bool lockKnee = false;
+    bool TakeKneeLimit() { const bool b = kneeLimited_; kneeLimited_ = false; return b; }   // the foot could not go there
+    void BoardKneeLockEnd() { lockSet_[0] = lockSet_[1] = false; }
+    void BoardKneeLockBegin(int side, float t);   // a board handle's gesture starts: remember where the knee is
     bool IsTrickClip() const { return (clip_.states & ST_Trick) != 0; }
     // 2026-11-25 landing sync: a landing clip (state Landing; named = the landing of one trick, edited over that
     // trick's recorded ground tail). Legs are editable in trick and landing clips.
@@ -104,6 +109,16 @@ public:
     // timeline only scrubs the original animation to preview it. Not for one-shot clips (tricks, landing).
     bool CanHold() const { return !IsTrickClip() && !(clip_.states & ST_Landing); }
     bool IsHold() const { return clip_.hold && CanHold(); }
+    // 2026-12-07 (owner): grinds and the ground tricks are posed as ONE held pose, new clips start that way, and the
+    // editor shows them at the middle of the move (never its first or last instant) except while playing
+    static constexpr uint32_t kHeldTrickStates = ST_Grind | ST_Manual | ST_NoseManual | ST_Powerslide;
+    // not with a ManualRatio drive (the ratio slider is the preview, time changes nothing) nor with a dismount part
+    // (it is edited at its own instants on the time bar)
+    bool HeldTrickPose() const {
+        return IsHold() && (clip_.states & kHeldTrickStates) != 0 && EffectiveDrive() != Drive::ManualRatio && !HasDismount();
+    }
+    float HeldViewTime() const;   // the middle of the move, in clip time
+    bool CanPlay() const { return EffectiveDrive() != Drive::ManualRatio; }
     // on: every track keeps one key at t = 0, the pose the clip had at t (same for the pelvis); off: keys kept
     void SetHold(bool on, float t);
     // instant where the keys are read: 0 for a held pose; in a time loop the end is the start again (keys at the
@@ -122,6 +137,7 @@ public:
     const std::vector<int>& Phases() const { return fig_.phases; }
     float PhaseStart(int phase) const;   // time of the 1st frame of this phase (clamped to 0..4), -1 if absent
     void SetLegsAfterCatch(bool on);     // v0.28, undoable
+    void SetCounterLegPull(bool on);     // 2026-12-07 play.counterLegPull, undoable; the preview is unchanged
     bool LegsReleased() const { return !clip_.legsAfterCatch; }   // a trick clip gives its legs back at the catch
     float LegWeightAt(float t) const;    // leg weight of a trick clip: 1 before the catch, then 0 within 0.12 s; 1 without phases
     // 2026-11-26: a leg bone of a trick clip from the catch on: the game takes the legs back there, so it is not posed
@@ -189,7 +205,7 @@ public:
     // from that base (no drift with the mouse path), IkEnd ends the gesture. Without IkBegin, the current pose is the base.
     // bone can be any bone with a handle (IkHandle); the base also covers the clavicle for the shoulder
     void IkBegin(int bone, float t);
-    void IkEnd() { ikBaseHand_ = -1; ikKind_ = IkJoint::None; }
+    void IkEnd() { ikBaseHand_ = -1; ikKind_ = IkJoint::None; lockSet_[0] = lockSet_[1] = false; }
     // IK handle of the selected bone (hand/fingers, foot/toes -> End; Forearm, Calf -> Mid; UpperArm, Clavicle -> Root;
     // the rest, and any locked bone -> None). Chain root (clavicle, -1 except Root) -> upper -> fore -> end.
     IkJoint IkHandle(int bone, int& root, int& upper, int& fore, int& end) const;
@@ -233,6 +249,7 @@ public:
     bool KeySelectable(int b) const { return IsEditable(b) || KeyEditable(b) || HasFeetRow(b) || (BoardFeetOn() && LegSide(b) >= 0); }
     void ResetFeet();   // the game's feet: board settings, their keys and the leg keys removed (one undo step)
     bool BoardKneeToward(int side, const float target[3], float t);
+    bool BoardKneeSet(int side, float deg, float t);   // the same knee turn by its value (inspector slider)
     bool BoardFootTo(int side, const float target[3], float t);
     bool BoardFootTurnTo(int side, Quat footComp, float t);
     // 2026-12-05 (owner: the rings spun out of control): the ring is built on the turn axis and adds its own step each
@@ -419,6 +436,18 @@ private:
     bool FreeLeg(int bone) const;   // a leg bone of a free foot at editT_
     // leg keys giving what is seen at time "at" for side s (keyed at tau); false if the ankle can not be kept exactly
     // keepTracks: the keys go into the existing tracks (their weight counts), else into new ones (weight 1)
+    // a pulled foot, when the knee is locked or the pelvis was moved (solved on the leg as shown)
+    bool IkMoveFoot(int foot, const float target[3], bool keepOrient, float t);
+    // leg keys (base frame, before the pelvis move) whose ankle and knee come out nearest to these once the pelvis is
+    // moved; returns the squared knee miss (1e30: no solution)
+    float FindLegUnderPelvis(int s, const std::vector<FTr>& base, const float ankle[3], const float knee[3], Quat footQ,
+                             const float off[3], const float rot[3], Quat& thigh, Quat& calf, std::vector<FTr>& posed) const;
+    bool BoardSlideTo(int side, const float target[3], float t);   // the slide that brings the ankle nearest the target
+    bool SeatLockedKnee(int side, const float want[3], float t);   // "Lock knee" on a foot on the board; false: missed
+    std::vector<FTr> ikShown_;            // a leg gesture: the pose as shown when it began
+    float lockKnee_[2][3] = {};           // the knee to keep, per side, during a board gesture
+    bool lockSet_[2] = {false, false};
+    bool kneeLimited_ = false;
     bool BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out, bool keepTracks, float* kneeOut = nullptr);
     float editT_ = 0.f;
     bool detached_ = false;

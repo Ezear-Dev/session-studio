@@ -66,7 +66,7 @@ TEST(hold_default_for_base_poses) {
         CHECK(SetupH(d, st, "Riding_RGS_regular"));
         CHECK(!d.IsHold() && d.CanHold());   // animated loop by default, hold is an option
     }
-    for (uint32_t st : {ST_Manual, ST_Landing}) {
+    for (uint32_t st : {ST_Landing}) {
         EditorDoc d;
         CHECK(SetupH(d, st, "Manual_RGS_regular"));
         CHECK(!d.IsHold());
@@ -76,6 +76,60 @@ TEST(hold_default_for_base_poses) {
     CHECK(!d.CanHold());
     d.SetHold(true, 0.f);
     CHECK(!d.clip().hold);   // one shot clips never hold
+}
+
+// 2026-12-07: grinds and the ground tricks are one held pose, seen at the middle of the move
+TEST(hold_default_for_grinds_and_ground_tricks) {
+    for (uint32_t st : {ST_Grind, ST_Manual, ST_NoseManual, ST_Powerslide}) {
+        EditorDoc d;
+        CHECK(SetupH(d, st, "Manual_RGS_regular"));
+        CHECK(d.IsHold() && d.HeldTrickPose() && d.CanPlay());
+        CHECK_NEAR(d.HeldViewTime(), 1.5, 1e-4);   // 3 s recording
+        const int fore = HIdx("AMXX_R_Forearm"), arm = HIdx("AMXX_R_UpperArm");
+        const float mid = d.HeldViewTime();
+        CHECK(d.SetPending(fore, QMul(d.Origin(fore, mid), QFromRotatorDeg(0, 35, 0))));
+        d.CommitKey(mid);
+        CHECK(d.KeyTimes(-1).size() == 1);         // one pose, stored at 0 as every held pose
+        CHECK_NEAR(d.KeyTimes(-1).front(), 0.0, 1e-6);
+        // seeing other instants (Play) changes nothing in the clip, and the game's motion still shows under the pose
+        const std::string saved = ClipToJson(d.clip());
+        std::vector<FTr> a, b;
+        d.ComponentPose(0.2f, a, false);
+        d.ComponentPose(mid, b, false);
+        CHECK(ClipToJson(d.clip()) == saved && !d.HasPending());
+        CHECK(std::fabs(a[arm].qx - b[arm].qx) + std::fabs(a[arm].qw - b[arm].qw) > 1e-3f);
+        // switched to an animated clip: the usual timeline again
+        d.SetHold(false, 0.f);
+        CHECK(!d.HeldTrickPose());
+    }
+    EditorDoc r;
+    CHECK(SetupH(r, ST_Riding, "Riding_RGS_regular"));
+    r.SetHold(true, 0.f);
+    CHECK(r.IsHold() && !r.HeldTrickPose());   // other held poses keep the free time bar
+}
+
+// 2026-12-07 (review): the view is not pinned to the middle when another instant or value must stay reachable
+TEST(hold_view_stays_free_for_ratio_drive_and_dismount) {
+    EditorDoc d;
+    CHECK(SetupH(d, ST_Manual, "Manual_RGS_regular"));
+    d.clip().drive = Drive::ManualRatio;      // the ratio slider is the preview: no Play, no fixed instant
+    CHECK(d.IsHold() && !d.HeldTrickPose() && !d.CanPlay());
+
+    EditorDoc p;
+    CHECK(SetupH(p, ST_Powerslide, "Manual_RGS_regular"));
+    p.clip().states |= ST_Riding;
+    p.clip().dismount = 2.f;                  // 3 s clip: the last second is the dismount, edited on the time bar
+    CHECK(p.HasDismount());
+    CHECK(p.IsHold() && !p.HeldTrickPose() && p.CanPlay());
+}
+
+TEST(hold_old_animated_manual_stays_animated) {
+    EditorDoc d;
+    CHECK(SetupH(d, ST_Manual, "Manual_RGS_regular"));
+    const std::string old = R"({"format":"sanim","version":1,"name":"m","trigger":{"states":["Manual"]},"play":{"duration":2,"loop":true},"tracks":{"AMXX_Head":[{"t":0,"q":[0,0,0,1]},{"t":1,"q":[0,0,0.1,0.995]}]}})";
+    std::string err;
+    CHECK(d.OpenClip(old, "m.sanim", err));
+    CHECK(!d.IsHold() && !d.HeldTrickPose() && d.KeyTimes(-1).size() == 2);
 }
 
 TEST(hold_key_applies_all_the_time) {
@@ -129,6 +183,7 @@ TEST(hold_toggle_collapses_keys) {
 TEST(loop_end_key_is_the_start_key) {
     EditorDoc d;
     CHECK(SetupH(d, ST_Manual, "Manual_RGS_regular"));
+    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     CHECK(!d.IsHold() && d.clip().loop);
     const int fore = HIdx("AMXX_R_Forearm");
     CHECK(d.SetPending(fore, QFromRotatorDeg(0, 10, 0))); d.CommitKey(0.f);

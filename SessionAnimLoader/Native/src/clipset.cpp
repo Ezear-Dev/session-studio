@@ -56,8 +56,12 @@ ClipLibrary::~ClipLibrary() {
 }
 
 std::vector<std::string> ClipLibrary::SetRig(std::vector<std::string> names) {
+    // 2026-12-07: a custom character replaces the game's skeleton after the first scan: the next Scan() reads again
+    // what the previous skeleton refused (review: only when the bones change, the same table is sent several times)
+    const bool other = names != names_;
     names_ = std::move(names);
     haveRig_ = !names_.empty();
+    if (other) for (auto& kv : files_) if (kv.second.unbound) kv.second.hashed = false;
     return Publish();
 }
 
@@ -81,7 +85,8 @@ void ClipLibrary::ScanClip(const std::wstring& path, const std::string& key, boo
     changed = true;
     Clip c;
     bool ok = ParseClip(text, key, c, err);
-    if (ok && haveRig_) { Clip probe = c; ok = BindClip(probe, names_, err); }
+    e.unbound = false;
+    if (ok && haveRig_) { Clip probe = c; ok = BindClip(probe, names_, err); e.unbound = !ok; }
     if (ok) {
         c.stamp = ++clipStamp_;
         // multiplayer identity: the content only (same bytes = same clip on every PC, whatever the file name)

@@ -44,6 +44,49 @@ Quat AxisAngleDeg(const float axis[3], float deg) {
     return QNorm(Quat{axis[0] * s, axis[1] * s, axis[2] * s, std::cos(h)});
 }
 
+bool SolveLockedKnee(const FTr& u, const FTr& f, const FTr& e, const float target[3], bool keepEndWorld,
+                     Quat& outU, Quat& outF, Quat& outE, float reached[3]) {
+    float a[3] = {f.px - u.px, f.py - u.py, f.pz - u.pz};
+    const float s[3] = {e.px - f.px, e.py - f.py, e.pz - f.pz};
+    const float shin = Len(s);
+    float w[3] = {target[0] - f.px, target[1] - f.py, target[2] - f.pz};
+    if (!Norm(a) || !(shin > 1e-4f) || !std::isfinite(w[0] + w[1] + w[2]) || !Norm(w)) return false;
+    // e1: the side the leg bends to (square to the thigh); a straight leg: the thigh's local +Y, as the player does
+    float e1[3];
+    const float along = Dot(s, a);
+    for (int k = 0; k < 3; k++) e1[k] = s[k] - along * a[k];
+    if (Len(e1) < 1e-3f * shin) {
+        e1[0] = 0.f; e1[1] = 1.f; e1[2] = 0.f;
+        QRotVec(TrQ(u), e1[0], e1[1], e1[2]);
+        const float d = Dot(e1, a);
+        for (int k = 0; k < 3; k++) e1[k] -= d * a[k];
+    }
+    if (!Norm(e1)) return false;
+    float e2[3];
+    Cross(a, e1, e2);
+    float c = Dot(s, a) / shin;
+    const float bend0 = std::acos(c < -1.f ? -1.f : c > 1.f ? 1.f : c) / kRad;
+    const float x = Dot(w, e1), y = Dot(w, e2), z = Dot(w, a);
+    float bend = std::atan2(std::sqrt((x > 0.f ? x * x : 0.f) + y * y), z) / kRad;
+    const float lo = bend0 < kLockBendMin ? bend0 : kLockBendMin, hi = bend0 > kLockBendMax ? bend0 : kLockBendMax;
+    bend = bend < lo ? lo : bend > hi ? hi : bend;
+    // the thigh's turn; near a straight leg the side is not read from a hair of sideways move (0.26 = 15 degrees)
+    float twist = std::atan2(y, x > 0.26f ? x : 0.26f) / kRad;
+    twist = twist < -kLockTwistMax ? -kLockTwistMax : twist > kLockTwistMax ? kLockTwistMax : twist;
+    const Quat qt = AxisAngleDeg(a, twist);
+    float hinge[3] = {e2[0], e2[1], e2[2]};
+    QRotVec(qt, hinge[0], hinge[1], hinge[2]);
+    const Quat qb = AxisAngleDeg(hinge, bend - bend0);
+    const Quat shinTurn = QNorm(QMul(qb, qt));
+    float v[3] = {s[0], s[1], s[2]};
+    QRotVec(shinTurn, v[0], v[1], v[2]);
+    reached[0] = f.px + v[0]; reached[1] = f.py + v[1]; reached[2] = f.pz + v[2];
+    outU = QNorm(QMul(qt, TrQ(u)));
+    outF = QNorm(QMul(shinTurn, TrQ(f)));
+    outE = keepEndWorld ? QNorm(TrQ(e)) : QNorm(QMul(shinTurn, TrQ(e)));
+    return true;
+}
+
 bool SolveTwoBoneIK(const FTr& u, const FTr& f, const FTr& h, const float target[3], float elbowDeltaDeg,
                     bool keepHandWorld, Quat& outU, Quat& outF, Quat& outH) {
     const float pu[3] = {u.px, u.py, u.pz};

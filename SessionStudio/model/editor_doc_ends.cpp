@@ -327,6 +327,11 @@ void EditorDoc::SetLegsAfterCatch(bool on) {
     LockGuard lockGuard{*this};   // the locked end covers the legs from now on (or no longer does)
     clip_.legsAfterCatch = on;
 }
+void EditorDoc::SetCounterLegPull(bool on) {
+    if (clip_.counterLegPull == on) return;
+    Checkpoint("counter the game's leg pull");
+    clip_.counterLegPull = on;
+}
 
 bool EditorDoc::StartLocked() const { return LockEnds() && LockAvailable() && IsTrickClip(); }
 bool EditorDoc::EndLocked() const {

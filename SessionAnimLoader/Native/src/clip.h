@@ -46,6 +46,11 @@ struct Clip {
     // 2026-11-27 v0.28 (ST_Trick, play.legsAfterCatch): the keys move the legs after the catch too. Off (absent): the
     // game takes the legs back there
     bool legsAfterCatch = false;
+    // 2026-12-07 (play.counterLegPull, owner's choice: per clip, tried on InwardHeel first): the game pulls its own leg
+    // about 45 % toward the pose we showed the frame before (measured on InwardHeel dumps), so additive leg keys show
+    // about 1.8 times as strong in game. On: the player plays the leg keys at kLegPullKeep of their angle, so the leg
+    // lands about where the Studio shows it. Off (absent): as before. Older mods ignore the field (legs amplified).
+    bool counterLegPull = false;
     // 2026-11-25 (ST_Trick only): instants of the game's events in the recorded figure (play.markers); the player warps
     // the clip time onto the live events (trick_sync.h). ok = false: old clip, real time from the pop.
     TrickMarkers markers;

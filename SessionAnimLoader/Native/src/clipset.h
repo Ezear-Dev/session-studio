@@ -35,6 +35,7 @@ private:
         uint64_t hash = 0;
         bool hashed = false, readFail = false;
         bool hasGood = false;
+        bool unbound = false;   // the content last read is valid but the skeleton lacks a bone: read again with the next one
         Clip good;      // last valid version (not bound)
         bool seen = false;
         bool foreign = false;   // clips\others\...

@@ -672,6 +672,8 @@ void App::ViewPanel() {
         int a, b, c, d;
         if (sel_ >= 0 && sel_ < n && sel_ != doc_.PelvisBone() && doc_.IkHandle(sel_, a, b, c, d) == IkJoint::Spine) ikMode_ = true;
     }
+    // a gesture begun while playing would start on one instant and finish on the middle one: handles off until Pause
+    ImGuizmo::Enable(!(playing_ && doc_.HeldTrickPose()));
     const IkJoint ikKind = (ikMode_ && sel_ >= 0 && sel_ < n && !poseBlocked) ? doc_.IkHandle(sel_, ikR, ikU, ikF, ikH) : IkJoint::None;
     if (landLockedHere) {   // 2026-11-27: the landing part of a trick, locked (no banner popping up during playback)
         if (!playing_) banners.push_back({"The landing is locked: the game plays its own landing here. Unlock it in Clip settings to pose it.", theme::Warn});
@@ -719,7 +721,7 @@ void App::ViewPanel() {
             const float given[3] = {m[12], m[13], m[14]};
             ImGuizmo::SetGizmoSizeClipSpace(turn ? kRingSize : kArrowSize);
             if (ImGuizmo::Manipulate(view, proj, turn ? (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Z) : ImGuizmo::TRANSLATE, turn ? ImGuizmo::LOCAL : ImGuizmo::WORLD, m)) {
-                if (!dragCheckpointed_) { doc_.Checkpoint(knee ? "knee" : turn ? "foot turn" : "foot"); dragCheckpointed_ = true; }
+                if (!dragCheckpointed_) { doc_.Checkpoint(knee ? "knee" : turn ? "foot turn" : "foot"); dragCheckpointed_ = true; if (!knee && !turn) doc_.BoardKneeLockBegin(side, t_); }
                 const float target[3] = {m[12], -m[13], m[14]};
                 bool ok = true;
                 if (knee) ok = doc_.BoardKneeToward(side, target, t_);
@@ -742,6 +744,7 @@ void App::ViewPanel() {
                     ok = doc_.BoardFootLiftTo(side, target, t_);   // the vertical arrow: heel up, or toes up going down
                 else ok = doc_.BoardFootTo(side, target, t_);     // the other arrows: slide on the deck
                 if (!ok) Status("not possible here");
+                if (doc_.TakeKneeLimit()) Status("knee locked: the foot stays one shin from its knee (untick Lock knee to go further)");
                 if (doc_.TakeDetached()) Status("the foot came off the board: drag it freely, bring it back near the deck to attach it");
             }
             usingGizmo = ImGuizmo::IsUsing();
@@ -765,6 +768,7 @@ void App::ViewPanel() {
             const float target[3] = {m[12], -m[13], m[14]};
             const bool body = bodyFollow_ && ikKind == IkJoint::End && !leg;   // P6 lot 2: the spine follows the hand
             if (!(body ? doc_.IkMoveHandBody(ikH, target, keepHand_, t_) : doc_.IkMoveJoint(sel_, target, leg ? footInPlace_ : keepInPlace_, leg ? keepFoot_ : keepHand_, t_))) Status("IK not possible here");
+            if (doc_.TakeKneeLimit()) Status("knee locked: the foot stays one shin from its knee (untick Lock knee to go further)");
         }
         usingGizmo = ImGuizmo::IsUsing();
         if (!usingGizmo && dragCheckpointed_) doc_.IkEnd();
@@ -836,7 +840,7 @@ void App::ViewPanel() {
         }
         usingGizmo = ImGuizmo::IsUsing();
     }
-    if (!usingGizmo) { dragCheckpointed_ = false; rollLock_ = 0; }
+    if (!usingGizmo) { dragCheckpointed_ = false; rollLock_ = 0; doc_.BoardKneeLockEnd(); }
 
     // ImGuizmo remembers where its last handle was: it only counts when a handle was drawn this frame (else, once nothing
     // is selected, clicks there would be ignored)

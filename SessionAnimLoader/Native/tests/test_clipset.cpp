@@ -154,6 +154,29 @@ TEST(clipset_rig_missing_bone_refuses_that_clip) {
     CHECK(AnyLine(lines, "b.sanim", "AMXX_Head"));
 }
 
+// 2026-12-07: a custom character arrives after the game's own skater (bigger skeleton, same mesh): a clip refused
+// by the first skeleton must be tried again, without the file changing.
+TEST(clipset_refused_clip_is_tried_again_with_a_new_rig) {
+    const std::wstring d = TempDir(L"newrig");
+    Put(d, L"a.sanim", ClipText("a", "AMXX_Head_end", 10));    // refused by the first skeleton
+    Put(d, L"b.sanim", ClipText("b", "AMXX_L_UpperArm", 10));
+    ClipLibrary lib(d);
+    lib.SetRig(RefNames());
+    CHECK(AnyLine(lib.Scan(), "a.sanim", "refused"));
+    CHECK(lib.Current()->clips.size() == 1);
+    // an edit the first skeleton refuses: the previous version stays, until a skeleton that knows the bone
+    Put(d, L"b.sanim", ClipText("b2", "AMXX_Head_end", 20));
+    CHECK(AnyLine(lib.Scan(), "b.sanim", "previous version"));
+    std::vector<std::string> names = RefNames();
+    names.push_back("AMXX_Head_end");
+    lib.SetRig(names);
+    const auto lines = lib.Scan();
+    CHECK(Find(lib.Current(), "a") != nullptr);
+    CHECK(Find(lib.Current(), "b2") != nullptr && Find(lib.Current(), "b") == nullptr);
+    CHECK(AnyLine(lines, "a.sanim", "loaded"));
+    CHECK(lib.Scan().empty());   // nothing changed since: not read again
+}
+
 TEST(clipset_studio_settings_override_mirror_conventions) {
     const std::wstring d = TempDir(L"studio");
     Put(d, L"a.sanim", ClipText("a", "AMXX_L_UpperArm", 10));

@@ -230,7 +230,7 @@ void App::TimelineTransport() {
     ImGui::SameLine(std::max(leftEnd + fs * 1.5f, (winR - tlCenterW_) * 0.5f));
     ImGui::SetCursorPosY(lineY);
     ImGui::BeginGroup();
-    if (doc_.EffectiveDrive() != Drive::ManualRatio) {
+    if (doc_.CanPlay()) {
         const float nowF = std::round(SharedT() / kFrame);   // 2026-11-27: frames of the shared timeline
         const float totalT = hasComp_ ? Parts().Total() : c.duration;
         if (ui::IconButton("tostart", theme::Icon::ToStart, "|<", false, ui::Kind::Ghost)) JumpShared(0.f);
@@ -314,7 +314,7 @@ void App::TimelineTransport() {
             if (pad > 0.5f) { ImGui::SameLine(0.f, 0.f); ImGui::Dummy(ImVec2(pad, 1.f)); }
         }
     }
-    if (doc_.IsHold()) { ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("held pose"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("A single pose, applied all the time."); }
+    if (doc_.IsHold()) { ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("held pose"); if (ImGui::IsItemHovered()) ImGui::SetTooltip(doc_.HeldTrickPose() ? "A single pose, applied all the time. You edit it at the middle of the move;\nPlay shows the movement and changes nothing." : "A single pose, applied all the time."); }
     else if (doc_.EffectiveDrive() == Drive::Cycle) { ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("one stride"); if (ImGui::IsItemHovered()) ImGui::SetTooltip("One full stride, synced to the game's steps."); }
     ImGui::EndGroup();
     tlCenterW_ = ImGui::GetItemRectSize().x;
@@ -729,7 +729,8 @@ void App::TimelinePanel() {
                     if (od.LockedAt(lt) && InView(XS(lt + ooff)) && std::none_of(ok2.begin(), ok2.end(), [&](float k) { return std::fabs(k - lt) < 1e-3f; })) padlock(XS(lt + ooff));
             }
         }
-        const std::vector<float> keys = roOpen ? std::vector<float>() : r.bones.empty() ? doc_.KeyTimes(-1) : doc_.KeyTimesBones(r.bones);
+        const std::vector<float> keys = roOpen || doc_.HeldTrickPose() ? std::vector<float>()   // a held pose has no keys on the time bar
+             : r.bones.empty() ? doc_.KeyTimes(-1) : doc_.KeyTimesBones(r.bones);
         const bool draggingThis = dragKey_ && dragBones_ == r.bones;
         // 2026-11-26 (task 3): a locked start / end key is a padlock: not selectable, not movable, not deletable
         auto drawLock = [&](float x, float my2, float rr) {

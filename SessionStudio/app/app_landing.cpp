@@ -47,7 +47,8 @@ void App::SetShared(float g) {
 }
 
 void App::JumpShared(float g) {
-    if (doc_.EffectiveDrive() == Drive::ManualRatio) return;
+    if (!doc_.CanPlay()) return;
+    if (doc_.HeldTrickPose() && !playing_) { Status("held pose: the view stays at the middle of the move (Play shows the movement)"); return; }
     if (!hasComp_) { askGlobal_ = -1.f; askTime_ = std::clamp(g, 0.f, doc_.clip().duration); }
     else askGlobal_ = std::clamp(g, 0.f, Parts().Total());
     Request(Ask::ChangeTime);   // through the pending-change check

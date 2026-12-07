@@ -494,6 +494,7 @@ TEST(step3b_a_twisted_free_foot_attaches_as_the_games_foot) {
     d.SetPending(foot, QMul(d.Edited(foot, 0.f), QFromRotatorDeg(0, 0, 40)));   // the foot twisted on its ankle
     d.CommitKey(0.f);
     d.SetFeetSnap(true, 0.f);
+    d.clip().boardFeet.placed[0] = false;   // 2026-12-07: ticked again, a keyed foot on the deck is attached; this test wants it free
     CHECK(d.FreeSide(0, 0.f));
     d.ComponentPose(0.f, now, false);
     CHECK(d.TryAttach(0, 0.f));
@@ -594,4 +595,38 @@ TEST(ring_step_sign_does_not_add_a_full_turn) {
         CHECK_NEAR(TwistAboutDeg(q, u), deg, 1e-3);
         CHECK_NEAR(TwistAboutDeg(Quat{-q.x, -q.y, -q.z, -q.w}, u), deg, 1e-3);
     }
+}
+
+// 2026-12-07 (owner, Manual_RGS_regular_6): snap off then on kept the leg keys but no board setting, so in game the front
+// foot was no longer held on the board. Ticked again, a keyed foot standing on the deck is attached ("on": true, every
+// value zero: the mod only seats its sole where the keys put it); a foot lifted off the deck stays free
+TEST(snap_on_again_attaches_the_keyed_feet_on_the_deck_only) {
+    EditorDoc d;
+    if (!OpenOnDeck(d)) return;
+    const float t = d.HeldViewTime();
+    d.SetEditTime(t);
+    std::vector<FTr> cs;
+    d.ComponentPose(t, cs, false);
+    const int lf = BoneNamed(d, "AMXX_L_Foot"), rf = BoneNamed(d, "AMXX_R_Foot");
+    BoardPose deck;
+    CHECK(d.BoardAt(t, deck));
+    float along[3] = {1.f, 0.f, 0.f};
+    QRotVec(deck.q, along[0], along[1], along[2]);
+    const float target[3] = {cs[lf].px + along[0] * 6.f, cs[lf].py + along[1] * 6.f, cs[lf].pz + along[2] * 6.f};
+    CHECK(d.BoardFootTo(0, target, t));   // the left foot slid on the deck
+    CHECK(d.SetFeetSnap(false, t));
+    CHECK(Pull(d, "AMXX_R_Foot", 15.f, t));   // the right foot lifted off the deck by its leg keys
+    std::vector<FTr> before, after;
+    d.ComponentPose(t, before, false);
+    CHECK(d.SetFeetSnap(true, t));
+    d.ComponentPose(t, after, false);
+    std::printf("snap on again: left attached %d, right attached %d, left foot moved %.2f cm, right %.2f cm\n",
+                (int)d.clip().boardFeet.placed[0], (int)d.clip().boardFeet.placed[1], D(before[lf], after[lf]), D(before[rf], after[rf]));
+    CHECK(d.clip().boardFeet.placed[0]);    // on the deck: held there in game
+    CHECK(!d.clip().boardFeet.placed[1]);   // in the air: stays free
+    CHECK(D(before[lf], after[lf]) < 3.5f && D(before[rf], after[rf]) < 0.01f);
+    std::string err;
+    const std::string text = d.SaveText(err);
+    CHECK(text.find("\"on\": true") != std::string::npos);
+    CHECK(d.Undo() && !d.clip().boardFeet.snap && !d.clip().boardFeet.placed[0]);   // one undo step
 }

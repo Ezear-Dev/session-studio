@@ -590,6 +590,7 @@ TEST(p5b_editor_legs_editable_only_in_trick_clip) {
     CHECK(d.TrackOf(th) != nullptr);   // "all" does not touch a locked track
     // looping clip: legs locked
     d.NewClip(FIG_Manual);
+    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     CHECK(!d.IsTrickClip() && !d.IsEditable(th) && !d.SetPending(th, QIdent));
     // trick clip: "all" also deletes the legs
     d.NewClip(FIG_Kickflip);
@@ -700,6 +701,7 @@ TEST(p5b_editor_leg_ik_chain) {
     CHECK(KAng(TrQ(after[fo]), TrQ(before[fo])) < 0.05f);
     // looping clip: no leg chain
     d.NewClip(FIG_Manual);
+    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     CHECK(!d.IkChain(fo, u, m, h));
     CHECK(!d.IkMoveHand(fo, target, 0.f, true, 0.3f));
 }

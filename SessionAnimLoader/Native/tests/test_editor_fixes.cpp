@@ -36,6 +36,7 @@ EditorDoc Ready(Mode m) {
     CHECK(d.LoadSkeleton(Skel(), err));
     CHECK(d.LoadFigure(Fig(), err));
     d.NewClip(FIG_Manual);
+    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     d.SetMode(m);
     return d;
 }

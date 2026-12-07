@@ -35,7 +35,9 @@ void PullMid(const char* mid, const char* end, bool freeFoot, bool pelvisMoved, 
         const float rot[3] = {0.f, 8.f, 6.f};
         d.SetPelvisRot(rot, 0.f);
     }
-    if (freeFoot) { d.SetFeetSnap(false, 0.f); d.SetFeetSnap(true, 0.f); d.SetFeetSnap(false, 0.f); d.SetPending(at("AMXX_L_Thigh"), d.Edited(at("AMXX_L_Thigh"), 0.f)); d.CommitKey(0.f); d.SetFeetSnap(true, 0.f); CHECK(d.FreeSide(0, 0.f)); }
+    if (freeFoot) { d.SetFeetSnap(false, 0.f); d.SetFeetSnap(true, 0.f); d.SetFeetSnap(false, 0.f); d.SetPending(at("AMXX_L_Thigh"), d.Edited(at("AMXX_L_Thigh"), 0.f)); d.CommitKey(0.f); d.SetFeetSnap(true, 0.f);
+        d.clip().boardFeet.placed[0] = false;   // 2026-12-07: ticked again, a keyed foot on the deck is attached; this test wants it free
+        CHECK(d.FreeSide(0, 0.f)); }
     d.SetEditTime(0.f);
     std::vector<FTr> a, b;
     d.ComponentPose(0.f, a, false);
