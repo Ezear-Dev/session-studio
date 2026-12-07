@@ -70,6 +70,7 @@ void SetClipVariant(Clip& c, const FigureVariant& v) {
     c.stances = (uint8_t)(1u << v.stance);
     c.feet = v.goofy ? Feet::Goofy : Feet::Regular;
     c.mirror = false;   // made for one body: never mirrored
+    c.boardFeet.snap = DefaultFeetSnap(c.states);   // 2026-12-07: a trick or a landing: off
 }
 
 int EditorDoc::FigureIndex() const {
@@ -141,7 +142,9 @@ void EditorDoc::SetClipForFigure() {
     if (clip_.tracks.empty() && clip_.pelvis.empty() && clip_.pelvisRot.empty() && !HasBoardFeet(clip_)) ApplyFigureDefaults(clip_, variant_);   // empty clip: move settings (name and file kept); a pelvis-only clip has keys
     else if (VariantOfClip(clip_).state != variant_.state || Lower(VariantOfClip(clip_).trick) != Lower(variant_.trick)) {
         // another figure: the trigger follows it (stance and feet kept as they are)
+        const bool kindChanged = clip_.states != variant_.state;
         clip_.states = variant_.state;
+        if (kindChanged && !HasBoardFeet(clip_)) clip_.boardFeet.snap = DefaultFeetSnap(clip_.states);   // 2026-12-07: the snap reads by the kind
         clip_.trick = StateNamed(variant_.state) ? variant_.trick : std::string();
         clip_.trickHash = TrickHash(clip_.trick);
         if (!StateLoops(variant_.state)) { clip_.loop = false; clip_.hold = false; }   // a trick clip never loops
@@ -444,7 +447,7 @@ void EditorDoc::ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool r
         ApplyPelvisRotation(out.data(), n, rig_, rot);
         BoardPose deck;   // v0.32 (same code as the player): the recorded deck, as the game's in game
         const BoardFeet f = feetOverride_ ? *feetOverride_ : FeetAt(t);
-        const bool hasDeck = f.snap && BoardAt(t, deck);   // "Feet snap the board" off: no deck
+        const bool hasDeck = f.snap && DeckFor(t, deck);   // "Feet snap the board" off: no deck
         ApplyBoardFeet(out.data(), n, rig_, f, hasDeck ? &deck : nullptr);   // 2026-12-05: the same rule as the game
     }
 }

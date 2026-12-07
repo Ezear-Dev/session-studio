@@ -70,6 +70,7 @@ bool SplitLandingPart(const Clip& trick, Clip& air, Clip& land) {
     land.name = trick.name + "_reception";
     land.enabled = trick.enabled;
     land.states = ST_Landing;
+    land.boardFeet.snap = DefaultFeetSnap(land.states);   // 2026-12-07: a landing: off, as every older one reads
     land.trick = trick.trick;
     land.trickHash = TrickHash(trick.trick);
     land.stances = trick.stances;

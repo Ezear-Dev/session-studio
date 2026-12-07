@@ -93,7 +93,6 @@ void Player::DrawGrind(const ClipSet& set, const GameState& gs) {
 }
 
 // 2026-12-05: out of a grind the feet follow the visible deck while its up is within 45 deg of the skater's (BlendLayers)
-constexpr float kDeckUprightCos = 0.7071f;
 // ... and turns toward it at most this fast (an ollie or the next grind's tilt: a few deg per frame; the end of a flip,
 // back from where the feet stopped following it: no jump)
 constexpr float kDeckTurnDegPerS = 720.f;

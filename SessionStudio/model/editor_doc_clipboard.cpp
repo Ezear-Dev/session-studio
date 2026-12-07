@@ -56,7 +56,7 @@ int EditorDoc::CopyPose(float t, int root) {
     const bool hasRot = (root < 0 || pelOnly) && pel >= 0 && !clip_.pelvisRot.empty();
     bool foot[2] = {false, false};   // board feet: of the sides inside the part copied
     for (int s = 0; s < 2; s++)
-        foot[s] = (clip_.states & ST_Grind) != 0 && rig_.Ok() && !pelOnly && in[rig_.foot[s]] && (clip_.boardFeet.Side(s) || !clip_.feetA[s].empty());
+        foot[s] = FeetOnBoardKind(clip_.states) && rig_.Ok() && !pelOnly && in[rig_.foot[s]] && (clip_.boardFeet.Side(s) || !clip_.feetA[s].empty());
     if (pose.empty() && !hasPel && !hasRot && !foot[0] && !foot[1]) return 0;   // nothing changed there: the clipboard keeps what it had
     ClearClipboard();
     cbHasRot_ = hasRot;
@@ -133,7 +133,7 @@ EditorDoc::PasteResult EditorDoc::Paste(float t) {
         if (cbHasPel_ && !pel) r.refused++;
         if (pel) r.pasted++;
         const bool rot = cbHasRot_ && PelvisBone() >= 0;
-        const bool feet = (clip_.states & ST_Grind) != 0 && rig_.Ok() && (cbHasFoot_[0] || cbHasFoot_[1]);
+        const bool feet = FeetOnBoardKind(clip_.states) && rig_.Ok() && (cbHasFoot_[0] || cbHasFoot_[1]);
         if (rot) r.pasted++;
         if (feet) r.pasted += (cbHasFoot_[0] ? 1 : 0) + (cbHasFoot_[1] ? 1 : 0);
         if (r.pasted == 0) return r;
@@ -187,7 +187,7 @@ EditorDoc::PasteResult EditorDoc::Paste(float t) {
             any = true;
         }
         for (auto& lk : e.lists) {
-            if (lk.first == 0 ? PelvisBone() < 0 : !(clip_.states & ST_Grind)) continue;
+            if (lk.first == 0 ? PelvisBone() < 0 : !FeetOnBoardKind(clip_.states)) continue;
             auto& list = CbList(lk.first);
             list.erase(std::remove_if(list.begin(), list.end(), [&](const PosKey& k) { return std::fabs(k.t - tt) < kKeyEps; }), list.end());
             PosKey k = lk.second;

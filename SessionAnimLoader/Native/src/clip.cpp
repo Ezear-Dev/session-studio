@@ -274,9 +274,10 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
         if (link->t != JValue::Str) return Fail(err, "link: text expected");
         c.link = link->s;
     }
+    c.boardFeet.snap = DefaultFeetSnap(c.states);   // 2026-12-07: a missing "snap" reads by the kind of clip (trick, landing: off)
     if (const JValue* bf = root.get("boardFeet")) {   // v0.32
         if (bf->t != JValue::Obj) return Fail(err, "boardFeet: object expected");
-        if (!OptBool(bf, "snap", true, c.boardFeet.snap, err, "boardFeet.snap")) return false;   // 2026-12-05
+        if (!OptBool(bf, "snap", DefaultFeetSnap(c.states), c.boardFeet.snap, err, "boardFeet.snap")) return false;   // 2026-12-05
         const char* side[2] = {"left", "right"};
         for (int s = 0; s < 2; s++) {
             bool okSide;
@@ -453,7 +454,10 @@ std::string ClipToJson(const Clip& c) {
     }
     // v0.32: written only when used, so older files stay byte for byte the same. "snap": false alone counts: the editor
     // reads from it that the legs of this grind clip are posed freely
-    if (HasBoardFeet(c) || !c.boardFeet.snap) {
+    // 2026-12-07: "snap" is written when it differs from what a file without it reads as for this kind of clip, and
+    // always when it is off with values (an older mod reads a missing "snap" as on)
+    const bool snapDiffers = c.boardFeet.snap != DefaultFeetSnap(c.states);
+    if (HasBoardFeet(c) || snapDiffers) {
         JValue bf = JObj();
         const char* side[2] = {"left", "right"};
         const BoardFeet& b = c.boardFeet;
@@ -494,7 +498,7 @@ std::string ClipToJson(const Clip& c) {
             if (b.placed[s]) JPut(f, "on", JBool(true));
             JPut(bf, side[s], std::move(f));
         }
-        if (!b.snap) JPut(bf, "snap", JBool(false));   // on by default: written only when off
+        if (snapDiffers || (!b.snap && HasBoardFeet(c))) JPut(bf, "snap", JBool(b.snap));
         JPut(root, "boardFeet", std::move(bf));
     }
     for (auto& kv : c.extra) JPut(root, kv.first, kv.second);

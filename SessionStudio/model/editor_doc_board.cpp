@@ -52,6 +52,21 @@ bool EditorDoc::OriginBoard(float tOrigin, BoardPose& out) const {
     return true;
 }
 
+// 2026-12-07 (step 6): as the mod does out of a grind, the feet follow the deck's orientation only while it is within 45 deg
+// of upright; upside down (a flip) it is not turned under them: here, the board's heading with its up straight, where it is
+bool EditorDoc::DeckFor(float t, BoardPose& out) const {
+    if (!clip_.boardFeet.snap || !BoardAt(t, out)) return false;
+    if (clip_.states & ST_Grind) return true;
+    float up[3] = {0.f, 0.f, 1.f}, x[3] = {1.f, 0.f, 0.f};
+    QRotVec(out.q, up[0], up[1], up[2]);
+    if (up[2] > kDeckUprightCos) return true;
+    QRotVec(out.q, x[0], x[1], x[2]);
+    const float l = std::sqrt(x[0] * x[0] + x[1] * x[1]);
+    const float yaw = l > 1e-3f ? std::atan2(x[1], x[0]) : 0.f;
+    out.q = Quat{0.f, 0.f, std::sin(0.5f * yaw), std::cos(0.5f * yaw)};
+    return true;
+}
+
 bool EditorDoc::BoardAt(float t, BoardPose& out) const {
     if (!InDismount(t)) return OriginBoard(FigTime(t), out);
     if (!HasDismountFigure() || !Usable(dis_)) return false;

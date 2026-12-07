@@ -75,6 +75,15 @@ struct Clip {
     std::vector<PosKey> pelvisRot;
     std::vector<PosKey> feetA[2], feetB[2], feetC[2];   // feetB[2] = roll; feetC: attached 1 / free 0, -, -
 };
+// 2026-12-07 (step 6, every clip kind): the clips whose feet stand on the board, and "Feet snap the board" as a file without
+// the "snap" setting reads. A trick or a landing: off (the legs are posed freely, as every older clip is); the others
+// (grinds, manuals, riding, crouch...): on. Off the board (walking, running, standing, pushing, dismount) there is nothing to snap to.
+inline bool FeetOnBoardKind(uint32_t states) {
+    constexpr uint32_t kOnBoard = ST_Manual | ST_NoseManual | ST_Trick | ST_Grind | ST_Powerslide | ST_Grab | ST_Riding | ST_Crouch | ST_Landing;
+    constexpr uint32_t kOff = ST_OnFoot | ST_Walking | ST_Running | ST_Pushing | ST_Dismount;
+    return (states & kOnBoard) != 0 && (states & kOff) == 0;
+}
+inline bool DefaultFeetSnap(uint32_t states) { return (states & (ST_Trick | ST_Landing)) == 0; }
 inline bool HasFeetKeys(const Clip& c) { return !c.feetA[0].empty() || !c.feetA[1].empty(); }
 inline bool HasBoardFeet(const Clip& c) { return c.boardFeet.Any() || HasFeetKeys(c); }
 // the knee and foot settings at t (snap as the clip's); nothing allocated

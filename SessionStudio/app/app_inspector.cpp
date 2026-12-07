@@ -176,7 +176,7 @@ void App::InspectorSelection() {
             if (ImGui::Button("Right knee##guideK1", ImVec2(-1, 0))) SelectKnee(1);
             InspectorBoardFeet();
         }
-        else if (doc_.clip().states & ST_Grind) InspectorBoardFeet();
+        else if (FeetOnBoardKind(doc_.clip().states)) InspectorBoardFeet();
         else ImGui::TextDisabled("Legs are edited in trick clips.");
     }
     if (doc_.HasPending() && !autoKey_) {
@@ -271,7 +271,7 @@ void App::InspectorClip() {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A single pose, applied all the time over the game's animation\n(walking, pushing, riding...): nothing to loop. The time bar is only\nused to see the game animation. Unticked: keys over time, looping.");
     }
-    if (c.states & ST_Grind) InspectorBoardFeet();
+    if (FeetOnBoardKind(c.states)) InspectorBoardFeet();
     {   // 2026-12-06 (owner): what a pull keeps, for the whole studio (not saved in the clip)
         ImGui::SeparatorText("Pulling hands and feet");
         struct Row { const char* label; bool* value; const char* tip; };

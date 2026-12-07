@@ -82,8 +82,13 @@ public:
     // trick's recorded ground tail). Legs are editable in trick and landing clips.
     bool IsLandingClip() const { return (clip_.states & ST_Landing) != 0 && !IsTrickClip(); }
     // 2026-12-05: a grind clip with "Feet snap the board" off: its legs are posed like any other bone
-    bool FreeFeet() const { return (clip_.states & ST_Grind) != 0 && !clip_.boardFeet.snap; }
-    bool LegsEditable() const { return IsTrickClip() || IsLandingClip() || FreeFeet(); }
+    bool FreeFeet() const { return FeetOnBoardKind(clip_.states) && !clip_.boardFeet.snap; }   // 2026-12-07: every clip kind on the board, not only grinds
+    // 2026-12-07: a trick or a landing has its snap off by default (legs posed freely, as before); with it on, the board handles
+    bool LegsEditable() const { return FreeFeet(); }
+    // 2026-12-07: leg keys alone make a foot free (and a foot may come off the board) in grinds, tricks and landings, where
+    // they always did; in the other kinds (manual, riding...) leg tracks of older clips stay locked, and a foot stops at its limit
+    bool LegKeysFree() const { return (clip_.states & (ST_Grind | ST_Trick | ST_Landing)) != 0; }
+    bool DeckFor(float t, BoardPose& out) const;   // the deck the feet snap to at t (snap on): the recorded one; upright rule out of a grind
     // 2026-12-05 (step 3b), grind clips with the snap on: a foot is ATTACHED to the deck (board handles) or FREE (posed
     // like any bone). Free: it has leg keys and no board settings at that time. Brought near the deck it attaches;
     // pulled well above it or off its edge it comes free. The instant shown decides what can be edited
@@ -212,7 +217,7 @@ public:
     // v0.32 "feet on the board" (grind clips): the handles set the clip's boardFeet, never leg keys. LegSide: 0 / 1 for
     // a thigh, calf, foot or toe of that side, else -1. Each Board* call measures on the pose without that change and
     // writes the clip value (the caller takes the undo checkpoint); false if nothing could be measured.
-    bool BoardFeetOn() const { return (clip_.states & ST_Grind) != 0 && clip_.boardFeet.snap && rig_.Ok(); }
+    bool BoardFeetOn() const { return FeetOnBoardKind(clip_.states) && clip_.boardFeet.snap && rig_.Ok(); }
     // Turns "Feet snap the board" off (the feet stay where they are seen: boardFeet become leg keys) or on (the leg
     // keys are removed: the game's feet). One undo step. t: the instant shown. false: a foot could not stay exactly (with
     // the pelvis moved, leg keys reach from the hip before the move)
@@ -405,7 +410,7 @@ private:
     void SetClipForFigure();   // rules shared by LoadFigure and ClearFigure
     void ApplyFigureDefaults(Clip& c, const FigureVariant& v) const;   // trigger, mode, loop, duration, fades of the move
     // (a grind's leg keys are the user's whether the snap is on or off: shown, moved and deleted either way)
-    bool EditableName(const std::string& n) const { return IsEditableBone(n) || (IsLegBone(n) && (LegsEditable() || (clip_.states & ST_Grind) != 0)); }
+    bool EditableName(const std::string& n) const { return IsEditableBone(n) || (IsLegBone(n) && (LegsEditable() || (clip_.states & ST_Grind) != 0)); }   // leg tracks of other kinds stay locked unless the snap is off
     // the position-like key lists that belong to bone (-1 = all): pelvis offset, board feet of its leg
     std::vector<std::vector<PosKey>*> PosLists(int bone);
     std::vector<const std::vector<PosKey>*> PosLists(int bone) const;

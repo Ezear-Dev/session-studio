@@ -98,7 +98,7 @@ bool EditorDoc::BoardFootTo(int side, const float target[3], float t) {
         std::vector<FTr> now;
         ComponentPose(t, now, false);
         const float at[3] = {now[rig_.foot[side]].px, now[rig_.foot[side]].py, now[rig_.foot[side]].pz};
-        if (PastDeck(edge, target) > std::max(0.f, PastDeck(edge, at)) + kDetachEdge) { Detach(side, t); return true; }
+        if (PastDeck(edge, target) > std::max(0.f, PastDeck(edge, at)) + kDetachEdge && LegKeysFree()) { Detach(side, t); return true; }
     }
     BoardFeet w = FeetAt(t);
     BoardFeet base = w;
@@ -110,7 +110,7 @@ bool EditorDoc::BoardFootTo(int side, const float target[3], float t) {
     feetOverride_ = nullptr;
     float sl[2];
     BoardPose deck;
-    const BoardPose* dk = (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr;
+    const BoardPose* dk = DeckFor(t, deck) ? &deck : nullptr;
     FootSlideToward(cs.data(), rig_, side, target, sl, dk);
     // 2026-12-05: the snap lays the sole on the deck's surface (a roll about the middle of the sole), which moves the
     // ankle off the plain slide when the game's sole is tilted against the deck: the slide is corrected on the ankle as
@@ -164,7 +164,7 @@ bool EditorDoc::BoardFootTurnTo(int side, Quat footComp, float t) {
     feetOverride_ = nullptr;
     BoardPose deck;
     float turn, lift;
-    FootTurnLiftOf(cs.data(), rig_, side, footComp, (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr, turn, lift);
+    FootTurnLiftOf(cs.data(), rig_, side, footComp, DeckFor(t, deck) ? &deck : nullptr, turn, lift);
     w.turn[side] = std::round(turn);
     w.lift[side] = std::round(lift);
     StoreFeet(side, t, w);
@@ -176,7 +176,7 @@ bool EditorDoc::BoardFootTurnAxis(int side, float t, float axis[3]) const {
     std::vector<FTr> cs;
     ComponentPose(t, cs, false);
     BoardPose deck;
-    FootTurnAxis(cs.data(), rig_, side, (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr, axis);
+    FootTurnAxis(cs.data(), rig_, side, DeckFor(t, deck) ? &deck : nullptr, axis);
     return true;
 }
 
@@ -197,7 +197,7 @@ bool EditorDoc::BoardFootLiftTo(int side, const float target[3], float t) {
     ComponentPose(t, cs, false);
     feetOverride_ = nullptr;
     BoardPose deck;
-    const BoardPose* dk = (clip_.boardFeet.snap && BoardAt(t, deck)) ? &deck : nullptr;
+    const BoardPose* dk = DeckFor(t, deck) ? &deck : nullptr;
     float up[3];
     FootLiftUp(cs.data(), rig_, side, dk, up);
     const FTr& A = cs[rig_.foot[side]];
@@ -214,7 +214,7 @@ bool EditorDoc::BoardFootLiftTo(int side, const float target[3], float t) {
             return (B.px - A.px) * up[0] + (B.py - A.py) * up[1] + (B.pz - A.pz) * up[2];
         };
         float lo = 0.f, hi = kHeelLiftMax;
-        if (d > rise(hi) + kDetachUp) { Detach(side, t); return true; }
+        if (d > rise(hi) + kDetachUp && LegKeysFree()) { Detach(side, t); return true; }
         if (rise(hi) <= d) lift = hi;
         else {
             for (int i = 0; i < 16; i++) { const float mid = 0.5f * (lo + hi); (rise(mid) < d ? lo : hi) = mid; }
@@ -805,7 +805,7 @@ bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, K
 
 // ------------------------------------------------------------------ step 3b: attached / free
 bool EditorDoc::FreeSide(int side, float t) const {
-    if (side < 0 || side > 1 || !(clip_.states & ST_Grind) || !rig_.Ok()) return false;
+    if (side < 0 || side > 1 || !FeetOnBoardKind(clip_.states) || !rig_.Ok()) return false;
     if (!clip_.boardFeet.snap) return true;
     const BoardFeet f = FeetAt(t);
     bool legKeys = false;
@@ -813,11 +813,11 @@ bool EditorDoc::FreeSide(int side, float t) const {
     // a knee turn alone over leg keys completes a free leg (SetFeetSnap), it does not attach the foot
     const bool kneeOnly = !f.placed[side] && f.slide[side][0] == 0.f && f.slide[side][1] == 0.f && f.turn[side] == 0.f && f.lift[side] == 0.f && f.roll[side] == 0.f;
     if (f.Side(side) && !(legKeys && kneeOnly)) return false;   // attached
-    if (legKeys) return true;
+    if (legKeys && LegKeysFree()) return true;
     return false;   // untouched: the game's foot, moved by the board handles as before
 }
 
-bool EditorDoc::FreeLeg(int bone) const { return (clip_.states & ST_Grind) != 0 && rig_.Ok() && FreeSide(LegSide(bone), editT_); }
+bool EditorDoc::FreeLeg(int bone) const { return FeetOnBoardKind(clip_.states) != 0 && rig_.Ok() && FreeSide(LegSide(bone), editT_); }
 
 bool EditorDoc::BoardLeg(int bone) const { return BoardFeetOn() && LegSide(bone) >= 0 && !FreeSide(LegSide(bone), editT_); }
 
@@ -930,7 +930,7 @@ void EditorDoc::BoardFootRollBy(int side, float deg, float t) {
 }
 
 bool EditorDoc::SetFeetSnap(bool on, float t) {
-    if (!(clip_.states & ST_Grind) || on == clip_.boardFeet.snap || BoneCount() == 0) return true;
+    if (!FeetOnBoardKind(clip_.states) || on == clip_.boardFeet.snap || BoneCount() == 0) return true;
     bool exact = true;
     Checkpoint("feet snap the board");
     // on: nothing else changes, the pose stays (the leg keys keep playing; the board settings are empty)

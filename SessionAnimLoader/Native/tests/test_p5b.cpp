@@ -582,6 +582,7 @@ TEST(p5b_editor_legs_editable_only_in_trick_clip) {
     CHECK(d.TrackOf(th) != nullptr && !d.HasLockedTracks());
     // the Kickflip state is removed: the legs lock again, their track stays
     d.clip().states = ST_Manual;
+    d.clip().boardFeet.snap = DefaultFeetSnap(ST_Manual);   // 2026-12-07: the snap reads by the kind (SetClipForFigure does it)
     CHECK(!d.IsTrickClip() && !d.IsEditable(th) && d.IsEditable(hand));
     CHECK(!d.SetPending(th, QIdent));
     CHECK(d.HasLockedTracks() && d.TrackOf(th) != nullptr);
