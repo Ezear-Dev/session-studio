@@ -3,6 +3,9 @@
 #include "../src/trick.h"
 #include "../src/clip.h"
 #include "../../../SessionStudio/model/editor_doc.h"
+#include <filesystem>
+#include <set>
+#include <string>
 
 TEST(grind_named_figure_key_round_trip) {
     FigureVariant v; v.state = ST_Grind; v.trick = "Crooked"; v.stance = STANCE_Switch; v.goofy = true;
@@ -42,7 +45,11 @@ TEST(grind_editor_variant_of_a_clip) {
 }
 
 TEST(grind_catalogue_names_make_cards_and_keys) {
-    CHECK(GrindCatalog().size() == 14);
+    CHECK(GrindCatalog().size() == 29);
+    {   // one card each
+        std::set<std::string> seen;
+        for (const char* g : GrindCatalog()) CHECK(seen.insert(g).second);
+    }
     for (const char* g : GrindCatalog()) {
         FigureVariant v; v.state = ST_Grind; v.trick = g;
         FigureVariant b;
@@ -50,6 +57,7 @@ TEST(grind_catalogue_names_make_cards_and_keys) {
     }
     CHECK(TrickDisplay("BS_50-50") == "BS 50-50");
     CHECK(TrickDisplay("BS_Over_Willy") == "BS Over Willy");
+    CHECK(TrickDisplay("FS_Over_Willy") == "FS Over Willy");
 }
 
 TEST(grind_new_clip_is_a_held_pose) {
@@ -111,4 +119,22 @@ TEST(grind_board_feet_snap_option) {
     Clip back;
     CHECK(ParseClip(ClipToJson(c), "k", back, err) && !back.boardFeet.snap && back.boardFeet.knee[0] == 10.f);
     CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"snap":3,"left":{"knee":10}}})", "k", back, err));
+}
+
+// 2026-12-08 (owner: grinds were missing): every grind the mod recorded in game has a card (skipped without the game)
+TEST(every_recorded_grind_has_a_card) {
+    namespace fs = std::filesystem;
+    const fs::path dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/_figures";
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return;
+    const std::set<std::string> cards(GrindCatalog().begin(), GrindCatalog().end());
+    int seen = 0;
+    for (const auto& e : fs::directory_iterator(dir, ec)) {
+        FigureVariant v;
+        if (!ParseFigureKey(e.path().stem().string(), v) || v.state != ST_Grind || v.trick.empty()) continue;
+        seen++;
+        if (!cards.count(v.trick)) std::printf("grind recording without a card: %s\n", v.trick.c_str());
+        CHECK(cards.count(v.trick) == 1);
+    }
+    std::printf("grind recordings: %d, all with a card\n", seen);
 }

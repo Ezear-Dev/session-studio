@@ -57,7 +57,7 @@ std::vector<LibCard> App::LibraryCards(std::vector<const Clip*>& clipPtrs) const
         e.base.state = ST_Grind;
         e.base.trick = g;
         e.title = TrickDisplay(g);
-        e.category = "Grinds";
+        e.category = std::string(g).rfind("FS_", 0) == 0 ? "Frontside grinds" : "Backside grinds";   // owner 2026-12-08: BS and FS apart
         entries.push_back(e);
     }
     clipPtrs.clear();

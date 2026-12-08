@@ -241,8 +241,13 @@ std::string VariantTitle(const FigureVariant& v, const TrickNames* read) {
 }
 
 const std::vector<const char*>& GrindCatalog() {
+    // 2026-12-08 (owner: "BS Willy and every frontside grind are missing"): added the names of the move recordings the
+    // mod wrote in game (clips_figuresGrind-<name>_...). Frontside 50-50, Five0, Suski and Tail never seen: not added.
     static const std::vector<const char*> k = {"BS_50-50", "BS_Five0", "BS_Nosegrind", "BS_Crooked", "BS_Overcrook",
-        "BS_Smith", "BS_Feeble", "BS_Suski", "BS_Over_Willy", "BS_Boardslide", "BS_Lipslide", "BS_Noseslide", "BS_Tail", "BS_Blunt"};
+        "BS_Smith", "BS_Feeble", "BS_Suski", "BS_Salad", "BS_Willy", "BS_Over_Willy", "BS_Boardslide", "BS_Lipslide", "BS_Noseslide",
+        "BS_Tail", "BS_Blunt", "BS_Noseblunt",
+        "FS_Nosegrind", "FS_Crooked", "FS_Overcrook", "FS_Smith", "FS_Feeble", "FS_Salad", "FS_Willy", "FS_Over_Willy",
+        "FS_Boardslide", "FS_Lipslide", "FS_Noseslide", "FS_Blunt"};
     return k;
 }
 

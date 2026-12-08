@@ -136,7 +136,7 @@ The person who receives it needs the mod installed (part 1), not the editor. The
 
 ## 7. Not supported yet
 
-- Grabs: not detected reliably yet. Grinds: one card per grind seen in game (backside only so far), new in v0.32.
+- Grabs: not detected reliably yet. Grinds: one card per grind seen in game (backside and frontside), new in v0.32.
 - Walking and running: in progress, with known issues.
 - Powerslide: not checked yet.
 - The editor shows a mannequin, not the skater's real body. An arm twisted or raised very high can crush the shoulder in

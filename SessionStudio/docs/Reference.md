@@ -37,7 +37,7 @@ A clip targets one or more **states** and, for each, **stances** and **feet**.
 | `Landing` | Landing | From the moment a trick returns to the ground (or a landing without trick): 0.8 s, or as long as the landing clip, up to 2 s. Past 0.8 s, pushing, crouching, a new trick or any other move ends it. A landing clip may name its trick (`trigger.trick`): it then plays only after that trick, in that trick's stance, and wins over the generic Landing clip. With a `link` (mod v0.29), it plays only after the trick clip with the same `link` |
 | `Dismount` | — | used through the Riding clip's dismount part (below) |
 | `Powerslide` | Powerslide | **not checked yet** |
-| `Grind` | one card per grind (Grinds category), normal and switch; a new clip is a held pose as long as the recording, edited at the middle of the move (Play shows the movement; Manual, Nose Manual and Powerslide clips work the same way) | backside grinds seen in game; recorded after about 0.5 s of grinding; starts 0.2 s late; frontside and switch not checked |
+| `Grind` | one card per grind (Backside grinds and Frontside grinds categories), normal and switch; a new clip is a held pose as long as the recording, edited at the middle of the move (Play shows the movement; Manual, Nose Manual and Powerslide clips work the same way) | backside and frontside grinds seen in game (frontside 50-50, 5-0, Suski and Tail never seen, no card); recorded after about 0.5 s of grinding; starts 0.2 s late; frontside clips and switch not checked in game |
 | `Grab` | hidden | **not detected reliably**: untested |
 
 **Stances**: `Normal`, `Switch`, `Fakie`, `Nollie` (Fakie / Nollie only for tricks and Crouch).
@@ -229,7 +229,7 @@ The editor reads `SessionAnimLoader.native.log` to show the game state and the r
 
 ## Limits
 
-- Grabs: not detected reliably. Grinds: frontside and switch not checked yet. Walking / running: work in progress. Powerslide: not checked.
+- Grabs: not detected reliably. Grinds: frontside clips and switch not checked in game yet. Walking / running: work in progress. Powerslide: not checked.
 - The hook depends on this game build: after a game update the DLL may refuse to install (logged, nothing breaks).
 - The editor shows a character model (`body.glb`), a built-in mannequin or the bones, not your own skater, and the game adds its own physics and blending.
 - Other players see your clips only with Session Anim Loader and identical clip files.
