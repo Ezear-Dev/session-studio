@@ -29,9 +29,14 @@ float TwistAboutDeg(Quat q, const float axis[3]);
 // nearest the target on the ball of radius = shin length around the knee. The knee stays a hinge: the thigh turns
 // about its own length (the knee does not move) at most kLockTwistMax, the leg bends between kLockBendMin and
 // kLockBendMax and never backwards. reached = where the ankle goes. false if the leg is degenerate.
-constexpr float kLockTwistMax = 60.f, kLockBendMin = 5.f, kLockBendMax = 150.f;
+// 2026-12-08 (owner: "the knee turns over" with Lock knee; measured on BS Tail: the knee turned up to 49 deg for a 30 cm
+// pull): the thigh's turn about its own length is now kept to 20 deg (was 60)
+constexpr float kLockTwistMax = 20.f, kLockBendMin = 5.f, kLockBendMax = 150.f;
 bool SolveLockedKnee(const FTr& upper, const FTr& fore, const FTr& end, const float target[3], bool keepEndWorld,
                      Quat& outUpper, Quat& outFore, Quat& outEnd, float reached[3]);
 
 bool SolveTwoBoneIK(const FTr& upper, const FTr& fore, const FTr& hand, const float target[3], float elbowDeltaDeg,
                     bool keepHandWorld, Quat& outUpper, Quat& outFore, Quat& outHand);
+// 2026-12-08: the most a knee / an elbow turns about the hip -> ankle (shoulder -> hand) line when it is pulled with the
+// foot / hand kept in place (was unlimited: a knee pulled across that line went round by up to 123 deg)
+constexpr float kKneeSwivelMax = 45.f, kElbowSwivelMax = 90.f;

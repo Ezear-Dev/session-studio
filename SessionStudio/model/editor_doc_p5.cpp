@@ -387,6 +387,7 @@ IkJoint EditorDoc::IkHandle(int bone, int& root, int& upper, int& fore, int& end
 }
 
 void EditorDoc::IkBegin(int bone, float t) {
+    ikFeet0Set_ = false;   // 2026-12-08: a new gesture (IkMoveFoot)
     int r, u, f, h;
     ikBaseHand_ = -1;
     ikKind_ = IkJoint::None;
@@ -540,6 +541,10 @@ bool EditorDoc::IkMoveJoint(int bone, const float target[3], bool keepEnd, bool 
                 delta = SwivelToward(shown[u], shown[f], shown[h], target);
             }
             if (!std::isfinite(delta)) return false;
+            {   // 2026-12-08: a knee / an elbow goes round its line only so far (kKneeSwivelMax / kElbowSwivelMax)
+                const float most = IsLegBone(skel_.names[u]) ? kKneeSwivelMax : kElbowSwivelMax;
+                delta = delta > most ? most : delta < -most ? -most : delta;
+            }
             if (!SolveTwoBoneIK(bu, bf, bh, handPos, delta, keepOrient, qu, qf, qh)) return false;
             SetPending(u, QMul(QInv(TrQ(bp)), qu));
             SetPending(f, QMul(QInv(qu), qf));
@@ -621,10 +626,24 @@ bool EditorDoc::IkMoveFoot(int footBone, const float target[3], bool keepOrient,
         const FTr &H = ikBase_[1], &K = ikBase_[2], &F = ikBase_[3];
         auto len = [](float x, float y, float z) { return std::sqrt(x * x + y * y + z * z); };
         const float reach = 0.99f * (len(K.px - H.px, K.py - H.py, K.pz - H.pz) + len(F.px - K.px, F.py - K.py, F.pz - K.pz));
-        const float d = len(p[0] - H.px, p[1] - H.py, p[2] - H.pz);
-        if (d > reach && d > 1e-3f) {
+        auto clampR = [&](float q[3]) {   // the nearest point within the reach
+            const float d = len(q[0] - H.px, q[1] - H.py, q[2] - H.pz);
+            if (!(d > reach && d > 1e-3f)) return;
             const float k = reach / d;
-            p[0] = H.px + (p[0] - H.px) * k; p[1] = H.py + (p[1] - H.py) * k; p[2] = H.pz + (p[2] - H.pz) * k;
+            q[0] = H.px + (q[0] - H.px) * k; q[1] = H.py + (q[1] - H.py) * k; q[2] = H.pz + (q[2] - H.pz) * k;
+        };
+        if (lockKnee || !(len(p[0] - H.px, p[1] - H.py, p[2] - H.pz) > reach)) { clampR(p); return; }
+        // 2026-12-08: a free pull out of reach: the keys stop where what is left lies (as far as the reach allows) in the
+        // foot's sole plane, so the foot's slide (applied in that plane, see IkMoveFoot) carries it the rest of the way.
+        // Moved toward the target across the sole a few times, kept in reach each time: no jump where the reach ends.
+        float nrm[3] = {1.f, 0.f, 0.f};   // the sole's up = the foot bone's X
+        QRotVec(TrQ(ikShown_[h]), nrm[0], nrm[1], nrm[2]);
+        const float want[3] = {p[0], p[1], p[2]};
+        clampR(p);
+        for (int it = 0; it < 60; it++) {
+            const float a = nrm[0] * (want[0] - p[0]) + nrm[1] * (want[1] - p[1]) + nrm[2] * (want[2] - p[2]);
+            for (int k = 0; k < 3; k++) p[k] += a * nrm[k];
+            clampR(p);
         }
     };
     withinReach(aim);
@@ -666,6 +685,23 @@ bool EditorDoc::IkMoveFoot(int footBone, const float target[3], bool keepOrient,
     SetPending(u, QMul(QInv(TrQ(ikBase_[0])), thigh));
     SetPending(f, QMul(QInv(thigh), calf));
     SetPending(h, QMul(QInv(calf), qh));
+    // 2026-12-08 (owner: the knee could not be straightened under a lowered pelvis; owner chose this way): the keys put
+    // the foot within the reach of the unmoved hip only. What they cannot reach goes into the foot's slide (in its sole
+    // plane, applied after the pelvis, in game too): forward, back and sideways up to kFootSlideMax, not along the sole.
+    // Each step of the gesture starts again from the slide the foot had when it began.
+    if (moved && !lockKnee && s >= 0) {
+        if (!ikFeet0Set_) { ikFeet0_ = FeetAt(t); ikFeet0Set_ = true; }
+        BoardFeet w = FeetAt(t);
+        if (w.slide[s][0] != ikFeet0_.slide[s][0] || w.slide[s][1] != ikFeet0_.slide[s][1]) {
+            w.slide[s][0] = ikFeet0_.slide[s][0];
+            w.slide[s][1] = ikFeet0_.slide[s][1];
+            StoreFeet(s, t, w);
+        }
+        std::vector<FTr> keyed;
+        ComponentPose(t, keyed, false, true);
+        const float gx = keyed[h].px - target[0], gy = keyed[h].py - target[1], gz = keyed[h].pz - target[2];
+        if (gx * gx + gy * gy + gz * gz > 0.5f * 0.5f) BoardSlideTo(s, target, t);
+    }
     std::vector<FTr> now;
     ComponentPose(t, now, false, true);
     const float dx = now[h].px - target[0], dy = now[h].py - target[1], dz = now[h].pz - target[2];

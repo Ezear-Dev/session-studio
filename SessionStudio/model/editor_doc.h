@@ -205,7 +205,7 @@ public:
     // from that base (no drift with the mouse path), IkEnd ends the gesture. Without IkBegin, the current pose is the base.
     // bone can be any bone with a handle (IkHandle); the base also covers the clavicle for the shoulder
     void IkBegin(int bone, float t);
-    void IkEnd() { ikBaseHand_ = -1; ikKind_ = IkJoint::None; lockSet_[0] = lockSet_[1] = false; }
+    void IkEnd() { ikBaseHand_ = -1; ikKind_ = IkJoint::None; lockSet_[0] = lockSet_[1] = false; ikFeet0Set_ = false; }
     // IK handle of the selected bone (hand/fingers, foot/toes -> End; Forearm, Calf -> Mid; UpperArm, Clavicle -> Root;
     // the rest, and any locked bone -> None). Chain root (clavicle, -1 except Root) -> upper -> fore -> end.
     IkJoint IkHandle(int bone, int& root, int& upper, int& fore, int& end) const;
@@ -474,6 +474,8 @@ private:
     std::vector<PosKey> rotBefore_;
     std::vector<PosKey> ikPelRot_;       // 2026-12-06: the pelvis rotation keys when a back gesture began
     std::vector<FTr> ikBody_;             // P6 lot 2: whole pose at the start of an arm gesture (spine follow)
+    BoardFeet ikFeet0_;                   // 2026-12-08: the feet when a foot gesture under a moved pelvis began (IkMoveFoot)
+    bool ikFeet0Set_ = false;
     std::map<int, Quat> ikPendBase_;      // P6 lot 2: pending changes at the start of that gesture
     float simRatio_ = 0.5f;
     int ikBaseHand_ = -1;                 // running IK gesture

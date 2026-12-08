@@ -560,8 +560,8 @@ TEST(snap_off_keeps_the_knee_under_a_moved_pelvis) {
             if (!exact) continue;
             CHECK(LegGap(before, after) < 0.2f);
             CHECK(TurnGap(before, after) < 1.f);
+            completed++;   // 2026-12-08: since the knee side follows the leg's bend (SolveLeg), leg keys alone often do it
             if (!HasBoardFeet(d.clip())) continue;
-            completed++;
             std::string err;
             const std::string text = d.SaveText(err);
             Clip back;

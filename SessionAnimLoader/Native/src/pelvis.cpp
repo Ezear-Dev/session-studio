@@ -433,7 +433,22 @@ void SolveLeg(FTr* cs, int n, const PelvisRig& r, int s, const float Fc[3], cons
     const float dc = d < lo ? lo : d > hi ? hi : d;
     const float a = (L1 * L1 - L2 * L2 + dc * dc) / (2.f * dc);
     const float hgt = std::sqrt(L1 * L1 - a * a > 0.f ? L1 * L1 - a * a : 0.f);
-    float kp[3] = {hk[0], hk[1], hk[2]};   // the knee keeps its side
+    // the knee keeps its side. 2026-12-08 (owner, the pelvis lowered a lot: "the knee turns over"; measured: 59-69 deg in
+    // one cm of a foot pull): the side is the way the knee points from the leg's own hip -> ankle line (as it was),
+    // no longer the thigh's direction, which went round to the other side of the new line once the hip came down near
+    // the foot
+    float kp[3] = {hk[0], hk[1], hk[2]};
+    {
+        const float hf[3] = {Fc[0] - H[0], Fc[1] - H[1], Fc[2] - H[2]};
+        const float lhf = Len3(hf);
+        if (lhf > 1e-3f) {
+            const float o = Dot3(hk, hf) / (lhf * lhf);
+            float side[3] = {hk[0] - o * hf[0], hk[1] - o * hf[1], hk[2] - o * hf[2]};
+            // a bent leg: its bend says the side; an almost straight one: the thigh, as before (a smooth change between)
+            const float ls = Len3(side), w = ls < 0.02f * L1 ? 0.f : ls > 0.1f * L1 ? 1.f : (ls - 0.02f * L1) / (0.08f * L1);
+            if (w > 0.f) for (int k = 0; k < 3; k++) kp[k] = side[k] / ls * w + hk[k] / L1 * (1.f - w);
+        }
+    }
     const float ku = Dot3(kp, u);
     for (int k = 0; k < 3; k++) kp[k] -= ku * u[k];
     float lk = Len3(kp);
