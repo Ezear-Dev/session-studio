@@ -7,6 +7,11 @@ namespace {
 constexpr float kMasterFade = 0.25f;
 constexpr float kFrozenFade = 0.30f;
 constexpr float kLegFade = 0.12f;   // leg weight ramp down after the catch
+// 2026-12-08 (owner: with a Riding clip that keys the legs, pushing, crouching and landing went wild): a clip playing as a
+// stand-in for a move it was not made for (the riding clip during a push, a crouch or a landing that has no clip of its
+// own, see Choose) gives the legs and the board feet back to the game, faded over this time; the rest of the body stays.
+// Riding clips that key only the arms play as before. A ground clip does the same whenever the move is not its own (BlendLayers).
+constexpr float kStandInLegFade = 0.2f;
 // 2026-12-07 (clip.h, counterLegPull): pull of the game's own leg toward our last pose, least squares on the InwardHeel
 // dumps (thigh 0.42, calf 0.48, foot 0.45). Steady state: shown = game + k * key / (1 - pull), so k = 1 - pull.
 constexpr float kLegPull = 0.45f;
@@ -207,7 +212,7 @@ void Player::StartLayer(const Clip* c, bool mirrored, uint64_t mirrorStamp, bool
     L.tc = L.trick && keepPhase ? tc : TrickClock{};
     L.grounded = L.trick && keepPhase && grounded;
     L.hold = L.trick && !keepPhase;   // clock 0 at the pop; a resumed phase is not held
-    L.legW = c->legsAfterCatch ? 1.f : legW_;
+    L.legW = L.trick ? (c->legsAfterCatch ? 1.f : legW_) : -1.f;   // -1: a base layer sets it on its first blend
     L.nKeys = 0;
     L.hasPel = false;
     L.pel[0] = L.pel[1] = L.pel[2] = 0.f;
@@ -472,6 +477,27 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
         EvalLayer(L, gs);
         const float lw = L.wFixed >= 0.f ? L.wFixed : EaseSine(L.w) * mw;
         if (lw <= 0.f) continue;
+        if (!L.trick && L.legFixed < 0.f && L.clip) {   // 2026-12-08: a stand-in gives the legs back (kStandInLegFade)
+            const Clip& c = *L.clip;
+            // 2026-12-08 (owner, next test: stepping off the board went wild too): a ground clip also gives them back as
+            // soon as the move is not one of its own (off the board, a pop, kept through a short gap, fading out); clips
+            // of grinds, manuals, powerslides and grabs are left as they were (their feet follow the board out of them)
+            const uint32_t ground = ST_Riding | ST_Crouch | ST_Pushing | ST_Landing | ST_OnFoot | ST_Walking | ST_Running;
+            const uint32_t board = ST_Grind | ST_Manual | ST_NoseManual | ST_Powerslide | ST_Grab | ST_Trick;
+            const uint32_t now = (gs.manual ? ST_Manual : 0u) | (gs.noseManual ? ST_NoseManual : 0u) | (gs.grind ? ST_Grind : 0u) |
+                                 (gs.powerslide ? ST_Powerslide : 0u) | (gs.grab ? ST_Grab : 0u) | (gs.onFoot ? ST_OnFoot : 0u) |
+                                 (gs.riding ? ST_Riding : 0u) | (gs.crouch ? ST_Crouch : 0u) | (gs.landing ? ST_Landing : 0u) |
+                                 (gs.walking ? ST_Walking : 0u) | (gs.pushing ? ST_Pushing : 0u) | (gs.running ? ST_Running : 0u) |
+                                 (gs.kickflip ? ST_Trick : 0u);
+            const bool groundClip = (c.states & ground) && !(c.states & board);
+            const bool standIn = !L.dis && (groundClip ? !(c.states & now)
+                                                       : ((gs.pushing && !(c.states & ST_Pushing)) || (gs.crouch && !(c.states & ST_Crouch)) ||
+                                                          (gs.landing && !(c.states & ST_Landing))));
+            const float want = standIn ? 0.f : 1.f;
+            L.legW = L.legW < 0.f ? want : Toward(L.legW, want, dt > 0.f ? dt / kStandInLegFade : 0.f);
+        }
+        // leg multiplier: a trick's after the catch, a stand-in's (above), a remote layer's as sent
+        const float legMul = L.legFixed >= 0.f ? L.legFixed : L.legW < 0.f ? 1.f : EaseSine(L.legW);
         if (L.hasPel && rig_.Ok()) {
             float v[3] = {L.pel[0], L.pel[1], L.pel[2]};
             if (L.mirrored && haveHip) MirrorOffset(hip, v);
@@ -481,7 +507,9 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             for (int k = 0; k < 3; k++) pelRot[k] += a[k] * lw;
             anyPel = true;
         }
-        if (L.feet.Any() && rig_.Ok()) {   // a mirrored clip: its left leg is our right one (measured on this pose)
+        const float fw = L.trick ? lw : lw * legMul;   // 2026-12-08: a stand-in's board feet go back with its legs
+        if (L.feet.Any() && rig_.Ok() && fw > 0.f) {   // a mirrored clip: its left leg is our right one (measured on this pose)
+            const float lw = fw;
             const BoardFeet f = L.mirrored ? MirrorBoardFeet(cs, rig_, L.feet) : L.feet;
             if (lw > snapW) { snapW = lw; feet.snap = f.snap; }   // the strongest layer says whether the feet snap
             feetW += lw;
@@ -497,7 +525,6 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             }
             anyKnee = true;
         }
-        const float legMul = !L.trick ? 1.f : (L.legFixed >= 0.f ? L.legFixed : EaseSine(L.legW));
         for (int k = 0; k < L.nKeys; k++) {
             const int b = L.bone[k];   // index after mirroring: the mask follows the bone actually written
             const float w = lw * L.boneW[k] * (leg_[b] ? legMul : 1.f);
@@ -645,7 +672,7 @@ void Player::ExportNet(NetFrame& out, float dt) {
         o.t = t < 0.f ? 0.f : t;
         o.speed = L.clip ? L.netSpeed : 0.f;          // a frozen layer holds its last keys
         o.w = w; o.wSpeed = L.netWSpeed;
-        o.legW = L.trick ? Clamp01(EaseSine(L.legW)) : 1.f;
+        o.legW = L.legW < 0.f ? 1.f : Clamp01(EaseSine(L.legW));   // 2026-12-08: a stand-in's too (an older peer ignores it)
     }
 }
 
