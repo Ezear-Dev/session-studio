@@ -283,7 +283,12 @@ int CheckBodyMain(const char* glbPath, const char* clipsDir) {
 TEST(shoe_front_end_drop_matches_the_body_model) {
     std::string bytes, err;
     {
-        FILE* f = fopen("C:/Users/Ezear/Documents/My Workspace/Session_mods/SessionStudio/dist/body.glb", "rb");
+        // the repository root, from this file's own path (no personal path in the source)
+        std::string here = __FILE__;
+        for (char& ch : here) if (ch == '\\') ch = '/';
+        const size_t at = here.find("SessionAnimLoader/Native/tests/");
+        if (at == std::string::npos) return;
+        FILE* f = fopen((here.substr(0, at) + "SessionStudio/dist/body.glb").c_str(), "rb");
         if (!f) return;
         char buf[65536]; size_t k;
         while ((k = fread(buf, 1, sizeof(buf), f)) > 0) bytes.append(buf, k);

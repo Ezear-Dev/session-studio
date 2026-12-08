@@ -283,7 +283,7 @@ void App::PelvisProps() {
     ImGui::SetNextItemWidth(-1);
     if (ImGui::DragFloat3("##pelrot", rot, 0.3f, -kPelvisRotMax, kPelvisRotMax, "%.1f°")) doc_.SetPelvisRot(rot, t_);
     if (ImGui::IsItemActivated()) doc_.CheckpointState(beforeRot, "pelvis turn (keyboard)");
-    ImGui::TextDisabled("turn about X / Y / Z (needs the mod built 2026-12-06 or later)");
+    ImGui::TextDisabled("turn about X / Y / Z (needs mod v0.32 or later)");
     if (!doc_.clip().pelvisRot.empty() && ImGui::Button("No pelvis turn")) { doc_.Checkpoint("pelvis turn off"); doc_.clip().pelvisRot.clear(); }
     ImGui::TextWrapped("The upper body follows the pelvis. The feet stay in place: the legs bend or stretch.");
 }

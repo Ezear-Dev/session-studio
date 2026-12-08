@@ -57,6 +57,12 @@ The installer (`installer\`) can be tried on a made-up game folder: create an em
 `-GameDir <that folder> -KeepDir <folder for the clips> -Yes`: compare the folder before the install and after the
 uninstall, they must be identical. Never run either with `-Yes` against a real game folder.
 
+`tools\test-installer.ps1 <new work folder> <previous package zip> release\out\SessionStudio-v0.N.zip` does all of
+this on made-up game folders: an update from the previous package (installed by its installer, or copied by hand), a
+reinstall, an uninstall back to the start, another UE4SS mod present, a newer version installed, and the clip guards.
+Every clip file must stay byte for byte the same. Keep the previous package zip before running `make-release.ps1`
+(it empties `release\out`).
+
 The icon is `SessionStudio\app\res\SessionStudio.ico`, drawn by `tools\make-icon.ps1`.
 
 ## Install from a build (game closed)

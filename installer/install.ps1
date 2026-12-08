@@ -3,7 +3,8 @@
 # What it does, in order:
 #   1. finds the game's Win64 folder (Steam), and asks you to confirm it or to choose it
 #   2. installs UE4SS 3.0.1 ONLY if no UE4SS is there. An existing UE4SS is never modified.
-#   3. backs up an earlier version of the mod, then copies the new one. Your clips folder is never emptied or replaced.
+#   3. backs up an earlier version of the mod, then copies the new one (it says "install", "update v0.N -> v0.M" or
+#      "reinstall"). Nothing is ever written into your clips folder: every file in it is checked before and after.
 #   4. asks where to put the Session Studio editor, and whether to create a desktop shortcut
 # Everything it does is written down in SessionAnimLoader_install.json (in the game's Win64 folder): the uninstaller
 # undoes exactly that.
@@ -65,6 +66,10 @@ function Copy-Checked([string]$from, [string]$to) {
 # copies one file of the package: a different file already there is backed up first, and the record is written before
 # the copy. What was there before the FIRST installation is never forgotten by an update.
 function Install-File([string]$from, [string]$to, [string]$kind) {
+    # v0.32: the clips folder belongs to the player: nothing is ever written into it (a hard rule, not a habit)
+    if ([System.IO.Path]::GetFullPath($to).StartsWith("$clips\", [System.StringComparison]::OrdinalIgnoreCase)) {
+        Stop-Install "the package tried to write into your clips folder ($to). Nothing more was changed; please report this."
+    }
     $key = Get-Key $win $to
     $new = Get-Sha $from
     $had = Test-File $to
@@ -121,6 +126,9 @@ try {
     Good "game: $win"
     if ($win -notlike "*\steamapps\*") { Warn "this does not look like a Steam install. The mod was only tested with the Steam version." }
     if (Get-Process -Name "SessionGame-Win64-Shipping" -ErrorAction SilentlyContinue) { Stop-Install "the game is running. Close it, then run the installer again." }
+    # v0.32: before anything is changed (the editor writes into the clips folder, and the mod and the editor are
+    # updated together)
+    if (Get-Process -Name "SessionStudio" -ErrorAction SilentlyContinue) { Stop-Install "Session Studio is open. Close it, then run the installer again. Nothing was changed." }
 
     try { $rec = Read-Record $win }
     catch { Stop-Install "the record of the earlier installation cannot be read ($($_.Exception.Message)). Nothing was changed." }
@@ -131,6 +139,24 @@ try {
     $stamp = Get-Date -Format "yyyy-MM-dd_HH-mm-ss"
     $script:backedUp = $null
     $script:dest = $null
+
+    # v0.32: what is being done, from the version written in the installed main.lua (also a copy made by hand)
+    $clips = "$win\Mods\SessionAnimLoader\clips"
+    $pkgVer = Get-ModVersion "$Files\Game\Mods\SessionAnimLoader\Scripts\main.lua"
+    if (-not $pkgVer) { Stop-Install "the package's version could not be read. Extract the whole zip again." }
+    $oldLua = "$win\Mods\SessionAnimLoader\Scripts\main.lua"
+    $oldVer = Get-ModVersion $oldLua
+    if (-not (Test-File $oldLua)) { Good "install Session Anim Loader $pkgVer" }
+    elseif (-not $oldVer) { Good "update: the installed version is not known -> $pkgVer" }
+    elseif ($oldVer -eq $pkgVer) { Good "reinstall $pkgVer (it is already installed: missing or changed files are put back)" }
+    elseif ((Get-VersionNumber $oldVer) -lt (Get-VersionNumber $pkgVer)) { Good "update $oldVer -> $pkgVer" }
+    else {
+        Warn "the installed version ($oldVer) is NEWER than this package ($pkgVer)."
+        if (-not (Read-YesNo "  Go back to $pkgVer anyway?" $false)) { Stop-Install "kept $oldVer; nothing was changed." }
+    }
+    # your clips: every file is checked again at the end (they must be byte for byte the same)
+    $clipsBefore = Get-ClipHashes $clips
+    if ($clipsBefore.Count -gt 0) { Good "your clips folder: $($clipsBefore.Count) files, never modified by the installer" }
 
     # ---------------------------------------------------------------- 2. UE4SS
     Step "2. UE4SS (the mod loader)"
@@ -179,11 +205,11 @@ try {
                    "Mods\SessionAnimLoader\Scripts\main.lua", "Mods\SessionAnimLoader\enabled.txt") {
         Install-File "$Files\Game\$f" "$win\$f" "mod"
     }
-    $clips = "$win\Mods\SessionAnimLoader\clips"
     New-Folder "$clips\others"
     # a copy of the uninstaller stays with the game, for when the package is gone
     Install-File "$Files\..\UNINSTALL.cmd" "$win\SessionAnimLoader_uninstall\UNINSTALL.cmd" "uninstaller"
     foreach ($f in "uninstall.ps1", "common.ps1") { Install-File "$Files\$f" "$win\SessionAnimLoader_uninstall\$f" "uninstaller" }
+    $rec.version = $pkgVer
     Save-Record $win $rec
     if ($script:backedUp) { Good "earlier version backed up in: $($script:backedUp)" }
     Good "mod installed. Your clips folder: $clips"
@@ -249,6 +275,15 @@ try {
             } catch { Warn "the shortcut could not be created: $($_.Exception.Message)" }
         }
     }
+
+    # ---------------------------------------------------------------- your clips, checked again
+    $clipsAfter = Get-ClipHashes $clips
+    $changed = @($clipsBefore.Keys | Where-Object { $clipsAfter[$_] -ne $clipsBefore[$_] })
+    if ($changed.Count -gt 0) {
+        foreach ($c in $changed) { Warn "CHANGED OR MISSING: $clips\$c" }
+        Stop-Install "some of your clip files are not the same as before the installation. This should never happen: do not delete anything, and please report it."
+    }
+    if ($clipsBefore.Count -gt 0) { Good "your clips checked: all $($clipsBefore.Count) files are the same as before." }
 
     # ---------------------------------------------------------------- done
     Step "Done."

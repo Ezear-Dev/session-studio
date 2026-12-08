@@ -245,7 +245,7 @@ void App::InspectorBoardFeet() {
     bool changed = HasBoardFeet(doc_.clip());
     for (auto& tr : doc_.clip().tracks) changed = changed || IsLegBone(tr.bone);
     if (changed && ImGui::SmallButton("Back to the game's feet")) doc_.ResetFeet();
-    ImGui::TextDisabled("%s", "Needs the mod built 2026-12-06 or later.");
+    ImGui::TextDisabled("%s", "Needs mod v0.32 or later.");
     ImGui::Spacing();
 }
 
@@ -288,7 +288,7 @@ void App::InspectorClip() {
     if (c.mode == Mode::Additive) {   // 2026-12-07 (owner, InwardHeel): play.counterLegPull
         bool pull = c.counterLegPull;
         if (ImGui::Checkbox("Counter the game's leg pull", &pull)) doc_.SetCounterLegPull(pull);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "In game, the skater's own leg moves toward the pose you add (measured on the Inward Heel),\nso leg changes show about twice as strong as here (arms are not affected).\nTicked: the mod plays your leg keys weaker, so the legs land about where you see them.\nOn by default for new clips; older clips keep it off until you tick it.\nThe view here does not change. Needs a mod from 2026-12-07 or later; an older mod ignores it.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "In game, the skater's own leg moves toward the pose you add (measured on the Inward Heel),\nso leg changes show about twice as strong as here (arms are not affected).\nTicked: the mod plays your leg keys weaker, so the legs land about where you see them.\nOn by default for new clips; older clips keep it off until you tick it.\nThe view here does not change. Needs mod v0.32 or later; an older mod ignores it.");
     }
     if (FeetOnBoardKind(c.states)) InspectorBoardFeet();
     {   // 2026-12-06 (owner): what a pull keeps, for the whole studio (not saved in the clip)

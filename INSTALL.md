@@ -1,6 +1,6 @@
 # Installing Session Studio and Session Anim Loader
 
-This guide covers installing, updating, removing and fixing problems. It is written for version **v0.31**.
+This guide covers installing, updating, removing and fixing problems. It is written for version **v0.32**.
 
 You get two things:
 
@@ -31,7 +31,7 @@ If you installed **SessionOpenMP**, you most likely have UE4SS 3.0.1 already, be
 
 ## Install
 
-1. Download `SessionStudio-v0.31.zip`.
+1. Download `SessionStudio-v0.32.zip`.
 2. **Extract the whole zip** into a normal folder (right-click the zip, **Extract All**). Do not run anything from
    inside the zip.
 3. Close the game and Session Studio.
@@ -49,7 +49,7 @@ the first time you start the editor. Only continue if the zip comes
 from this project's own release page. You can compare the zip with `SHA256SUMS.txt`:
 
 ```
-Get-FileHash .\SessionStudio-v0.31.zip
+Get-FileHash .\SessionStudio-v0.32.zip
 ```
 
 The installer is a plain text script (`files\install.ps1`): you can read it first. It downloads nothing.
@@ -87,10 +87,12 @@ In game: **Ctrl+F3** turns the mod on or off, **Ctrl+F4** captures the skater's 
 
 1. Close the game and Session Studio.
 2. Extract the new zip into a new folder and run its **INSTALLER.cmd**.
-3. The installer proposes to update the editor where it is: answer **yes**. Its settings are kept.
+3. The installer says what it does (for example `update v0.31 -> v0.32`) and proposes to update the editor where it
+   is: answer **yes**. Its settings are kept.
 
-The installer replaces the mod's files and the editor's program and guides. It **never** deletes or replaces anything
-in your `clips` folder. The previous mod files are copied to `Win64\SessionAnimLoader_backups\<date>\`.
+The installer replaces the mod's files and the editor's program and guides. It **never** writes anything into your
+`clips` folder: since v0.32 it checks every file in it before and after, and stops if one is not the same. The
+previous mod files are copied to `Win64\SessionAnimLoader_backups\<date>\`.
 
 Always update the mod and the editor **together**: the editor reads what the mod writes. For multiplayer, every player
 needs the same version.
@@ -205,9 +207,9 @@ are rewritten at each launch). These logs contain folder paths from your PC: loo
 
 - **Works:** flip tricks (per stance and foot), manual and nose manual, on foot, pushing, crouch, landing, dismount,
   pose captures.
-- **Experimental:** riding poses, walking and running (known problems), multiplayer through SessionOpenMP (tried with
-  two players on an earlier version).
-- **Not supported:** grinds and grabs. Powerslide has not been checked.
+- **Experimental:** grinds (new in v0.32; frontside grinds and switch not tried in game yet), riding poses, walking
+  and running (known problems), multiplayer through SessionOpenMP (tried with two players on an earlier version).
+- **Not supported:** grabs. Powerslide has not been checked.
 
 The editor shows a mannequin, not your skater, and the game adds its own physics and blending: always check your clip
 in game.

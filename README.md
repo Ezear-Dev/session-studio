@@ -3,16 +3,15 @@
 Animation tools for **Session: Skate Sim**. Adjust your skater's pose in an editor, save, and the game plays it right
 away, without restarting. The game's files are not changed.
 
-This is an unofficial fan project, work in progress (version **v0.31**).
+This is an unofficial fan project, work in progress (version **v0.32**).
 
 > [!NOTE]
-> **Several clips switched on for the same trick** (same stance and foot) are drawn at random at each pop, never the
-> same one twice in a row. Each keeps its own landing. In the clip list, switch **Game animation** on to let the game's
-> own animation join the draw. Switch off the clips you do not want to see.
+> **New in v0.32: grinds.** One card per grind seen in game (backside and frontside), with the feet kept on the board.
+> A Riding clip that moves the legs now gives them back to the game while you push, crouch, land or step off.
 
 ## How to install
 
-1. Download `SessionStudio-v0.31.zip` from this repository's **Releases** page.
+1. Download `SessionStudio-v0.32.zip` from this repository's **Releases** page.
 2. Extract the whole zip, close the game, and double-click **INSTALLER.cmd**.
 3. Start the game, then open Session Studio.
 
@@ -32,11 +31,11 @@ multiplayer only. ExpandedTricks is optional.
 - **Works:** flip tricks (per stance and foot), manual and nose manual, on foot, pushing, crouch, landing,
   dismount, pose captures.
 - **Experimental:**
+  - grinds: new in v0.32; frontside grinds and switch not tried in game yet;
   - riding poses, walking and running: not stable yet;
   - multiplayer through SessionOpenMP (tried with two players on an earlier version). To see another player's
     animation, you need a copy of their clip file: put it in `Mods\SessionAnimLoader\clips\others\` (any file name, a
-    clip is recognised by its content). Clips in `others\` are played on that player's skater only, never on yours.
-- **Not supported yet:** grabs. Grinds are new in v0.32 and little tested. Powerslide is not checked.
+    clip is recognised by its content). Clips in `others\` are played on that player's skater only, never on yours.- **Not supported yet:** grabs. Powerslide is not checked.
 
 A game update can stop the mod from hooking in. It then refuses without breaking anything: wait for a new version.
 

@@ -110,6 +110,9 @@ TEST(board_and_shoes_on_the_real_figures) {
         const BoardRig r = BuildBoardRig(dm.skeleton());
         float tmp[3];
         const bool rec = dm.OriginPos(r.deck, 0.f, tmp);
+        // 2026-12-08: at the middle of the move, where the editor shows a manual (held pose). The owner's recording of
+        // 2026-12-08 starts on the drop into the manual (lowest wheel -5.7 cm at 0 s, -0.3 to -0.5 cm from 0.3 s on)
+        dm.OriginPose(dm.HeldViewTime(), cs);
         Mesh m;
         CHECK(BuildBoardMesh(r, cs, rec, m) && Finite(m));
         float nz, c[3], zmin;
