@@ -235,13 +235,39 @@ void App::InspectorSelection() {
 void App::InspectorBoardFeet() {
     const BoardFeet f = doc_.clip().boardFeet;
     ImGui::SeparatorText("Feet");
-    bool snap = f.snap;
-    if (ui::Switch("##feetsnap", &snap, "Feet snap the board")) {
-        if (doc_.HasPending()) Status("set or discard the pending change first (K)");
-        else if (!doc_.SetFeetSnap(snap, t_)) Status("a knee or foot could not be kept exactly (pelvis moved far): check that leg, Ctrl+Z to go back");
+    const bool follow = FeetFollowGame(doc_.clip().states);   // 2026-12-08: the feet always follow the game's feet here
+    if (follow) {   // 2026-12-08 (owner): automatic, each foot on its own; no switch
+        ImGui::PushTextWrapPos(0.f);
+        ImGui::TextDisabled("%s", "Each foot snaps to the board by itself when its sole is near the deck. Pick a foot: the up arrow raises it off the board, the rings turn it.");
+        ImGui::PopTextWrapPos();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Your feet are always moved FROM the game's own feet, so in game they keep following the board.\nA sole within 2 cm of the deck is seated on it (the toes bend with a heel lift); from 5 cm it is free\n(the whole shoe turns, the toes stay straight); in between it goes smoothly from one to the other.\nHeld pose: the same all the time. Not held: keyed at the playhead.\nThe game stays the real test: other mods move the body too.");
+    } else {
+        bool snap = f.snap;
+        if (ui::Switch("##feetsnap", &snap, "Feet snap the board")) {
+            if (doc_.HasPending()) Status("set or discard the pending change first (K)");
+            else if (!doc_.SetFeetSnap(snap, t_)) Status("a knee or foot could not be kept exactly (pelvis moved far): check that leg, Ctrl+Z to go back");
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "On: pick a knee or a foot in the view; the feet slide, turn, lift and roll on the board and stay on it.\nPull a foot well above the board or off its edge: it comes free. Bring a free foot near the deck: it attaches.\nOff (default for tricks and landings): pose the feet and knees freely, with keys, like the hands.\nThe game stays the real test.");
+        ImGui::TextDisabled("%s", f.snap ? "Pick a knee or a foot in the view." : "Feet are free: pick a foot or a knee, drag it.");
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "On (default): pick a knee or a foot in the view; the feet slide, turn, lift and roll on the board and stay on it.\nPull a foot well above the board or off its edge: it comes free. Bring a free foot near the deck: it attaches.\nHeld pose: the same all the time. Not held: keyed at the playhead.\nOff: pose the feet and knees freely, with keys, like the hands. They stay where you see them now.\nTurning it on again keeps your pose.\nThe game stays the real test: other mods move the body during grinds.");
-    ImGui::TextDisabled("%s", f.snap ? "Pick a knee or a foot in the view." : "Feet are free: pick a foot or a knee, drag it.");
+    if (doc_.OldLegKeys()) {   // made before 2026-12-08: leg keys cut the feet loose from the board in game
+        ImGui::PushTextWrapPos(0.f);
+        ImGui::TextColored(theme::Warn, "%s", "The legs of this clip are posed by fixed keys: in game its feet do not follow the board.");
+        ImGui::PopTextWrapPos();
+        if (ImGui::SmallButton("Convert to foot moves")) {
+            if (doc_.HasPending()) Status("set or discard the pending change first (K)");
+            else {
+                float worst = 0.f, turned = 0.f;
+                doc_.ConvertLegKeys(t_, &worst, &turned);
+                char msg[160];
+                if (worst > 1.f) snprintf(msg, sizeof(msg), "converted: a foot is %.1f cm from where it was, check it (Ctrl+Z to go back)", worst);
+                else if (turned > 5.f) snprintf(msg, sizeof(msg), "converted: a foot is turned %.0f deg from how it was (limits of turn, heel lift, roll), check it (Ctrl+Z to go back)", turned);
+                else snprintf(msg, sizeof(msg), "converted: the feet now follow the game's feet (Ctrl+Z to go back)");
+                Status(msg);
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Replaces the leg keys by moves from the game's own feet that give the same pose,\nso the feet follow the board in game. Save the clip to keep it.");
+    }
     bool changed = HasBoardFeet(doc_.clip());
     for (auto& tr : doc_.clip().tracks) changed = changed || IsLegBone(tr.bone);
     if (changed && ImGui::SmallButton("Back to the game's feet")) doc_.ResetFeet();

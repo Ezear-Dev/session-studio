@@ -111,7 +111,26 @@ void SoleMid(const FTr& F, const FTr& T, const FTr& K, float m[3]) {
 // lift up to kToeCapTilt (the toe cap's own front curve: the shoe rolls onto it at once), then a quarter of the lift if
 // that is more
 constexpr float kToeLiftShare = 0.25f, kToeCapTilt = 7.f;
-void LiftFoot(FTr* cs, int n, const PelvisRig& r, int s, float lift, const BoardPose* board, float Fn[3], const float* anchor = nullptr) {
+void LiftFoot(FTr* cs, int n, const PelvisRig& r, int s, float lift, const BoardPose* board, float Fn[3], const float* anchor = nullptr, bool rigid = false) {
+    if (rigid) {   // 2026-12-08 (owner): a foot in the air does not bend its toes: the whole shoe turns about the ankle
+        float sN[3], v[3] = {cs[r.toe[s]].px - cs[r.foot[s]].px, cs[r.toe[s]].py - cs[r.foot[s]].py, cs[r.toe[s]].pz - cs[r.foot[s]].pz};
+        SoleNormal(cs[r.foot[s]], cs[r.calf[s]], sN);
+        float L[3] = {sN[1] * v[2] - sN[2] * v[1], sN[2] * v[0] - sN[0] * v[2], sN[0] * v[1] - sN[1] * v[0]};   // + : the toes go down
+        const float l = Len3(L);
+        if (l < 1e-3f) return;
+        for (float& x : L) x /= l;
+        const Quat q = AxisAngle(L, lift);
+        const float A[3] = {cs[r.foot[s]].px, cs[r.foot[s]].py, cs[r.foot[s]].pz};
+        for (int i = 0; i < n; i++) {
+            if (r.footSide[i] != s) continue;
+            float p[3] = {cs[i].px - A[0], cs[i].py - A[1], cs[i].pz - A[2]};
+            QRotVec(q, p[0], p[1], p[2]);
+            cs[i].px = A[0] + p[0]; cs[i].py = A[1] + p[1]; cs[i].pz = A[2] + p[2];
+            SetQ(cs[i], QNorm(QMul(q, TrQ(cs[i]))));
+        }
+        Fn[0] = A[0]; Fn[1] = A[1]; Fn[2] = A[2];
+        return;
+    }
     const FTr &F = cs[r.foot[s]], &T = cs[r.toe[s]];
     const float A[3] = {F.px, F.py, F.pz}, B[3] = {T.px, T.py, T.pz};
     float up[3];
@@ -503,9 +522,15 @@ bool ApplyKneeOut(FTr* cs, const PelvisRig& r, const float kneeDeg[2]) {
         const Quat q = QNorm(Quat{u[0] * sn, u[1] * sn, u[2] * sn, std::cos(half)});
         float kv[3] = {K.px - H[0], K.py - H[1], K.pz - H[2]};
         QRotVec(q, kv[0], kv[1], kv[2]);
+        const float d0[3] = {F.px - K.px, F.py - K.py, F.pz - K.pz};   // the shin before the turn
         SetQ(T, QNorm(QMul(q, TrQ(T))));
-        SetQ(K, QNorm(QMul(q, TrQ(K))));
         K.px = H[0] + kv[0]; K.py = H[1] + kv[1]; K.pz = H[2] + kv[2];
+        // 2026-12-08 (owner, Manual knee -35: the jeans twisted over the shoe, the heel collar out behind the shin;
+        // measured 23 deg of ankle twist for 35 of knee). The foot stays, so the turn's twist about the shin itself went
+        // into the ankle's skin (no twist bone). The shin now only swings to its new line (shortest arc): it keeps its
+        // twist to the foot, and the knee (thigh -> shin) takes the turn.
+        const float d1[3] = {F.px - K.px, F.py - K.py, F.pz - K.pz};
+        SetQ(K, QNorm(QMul(ArcQ(d0, d1), TrQ(K))));
         done = true;
     }
     return done;
@@ -633,7 +658,17 @@ bool ApplyPelvisRotation(FTr* cs, int n, const PelvisRig& r, const float rot[3])
     return true;
 }
 
-bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, const BoardPose* board, FeetProbe* probe, SoleTilt tilt) {
+// riseUp (the automatic seating): the rise goes along it (the deck's up), also on the deck (seated first, then raised;
+// never into the deck); null: along the game's sole normal, and only without a deck (as before)
+// freeOnTop (with board and riseUp): seated without its lift and roll, raised, then rolled and lifted as in the air
+// (about the ankle, roll up to kFootRollFreeMax): a raised foot the game holds on the deck
+static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, const BoardPose* board, FeetProbe* probe, SoleTilt tilt, bool inAir,
+                               const float* riseUp = nullptr, bool freeOnTop = false, float* pastOut = nullptr) {
+    freeOnTop = freeOnTop && board && riseUp;
+    // slideOff (the automatic seating, on the deck): what the deck's outline takes back from a slide is given back at
+    // the end, the seated shoe carried on in the deck's plane (it leaves the deck where it is pulled, no jump);
+    // pastOut[s] = how far (cm)
+    const bool slideOff = board && riseUp;
     const bool flat = tilt == SoleTilt::FlatOnDeck;
     if (!cs || !r.Ok() || (int)r.footSide.size() != n) return false;
     bool done = false;
@@ -644,7 +679,8 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
         float lift = std::isfinite(f.lift[s]) ? f.lift[s] : 0.f;
         lift = lift > kHeelLiftMax ? kHeelLiftMax : lift < -kTipLiftMax ? -kTipLiftMax : lift;
         if (r.toe[s] < 0) lift = 0.f;
-        const float roll = std::isfinite(f.roll[s]) ? std::max(-kFootRollMax, std::min(kFootRollMax, f.roll[s])) : 0.f;
+        const float rollMax = board && !freeOnTop ? kFootRollMax : kFootRollFreeMax;   // 2026-12-08: a foot not seated turns further
+        const float roll = std::isfinite(f.roll[s]) ? std::max(-rollMax, std::min(rollMax, f.roll[s])) : 0.f;
         const float on = std::isfinite(f.on[s]) ? std::max(0.f, std::min(1.f, f.on[s])) : 1.f;
         if (!f.Side(s)) continue;
         // a foot attached only partly goes back toward the pose given: its leg bones, each in its parent's frame, kept in
@@ -664,22 +700,23 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
             for (int i = 0; i < n && nLeg < kLegBones; i++) if (r.footSide[i] == s && i != r.foot[s]) before[nLeg++] = localOf(i, r.foot[s]);
         }
         const FTr& Fb = cs[r.foot[s]];
-        if (roll != 0.f && r.toe[s] >= 0) {   // the foot rolls about ankle -> toe: the ankle does not move
-            float a[3] = {cs[r.toe[s]].px - Fb.px, cs[r.toe[s]].py - Fb.py, cs[r.toe[s]].pz - Fb.pz};
+        auto rollFoot = [&]() {   // the foot rolls about ankle -> toe: the ankle does not move
+            const FTr& Fa = cs[r.foot[s]];
+            float a[3] = {cs[r.toe[s]].px - Fa.px, cs[r.toe[s]].py - Fa.py, cs[r.toe[s]].pz - Fa.pz};
             const float len = Len3(a);
-            if (len > 1.f) {
-                for (float& x : a) x /= len;
-                const Quat q = AxisAngle(a, roll);
-                const float o[3] = {Fb.px, Fb.py, Fb.pz};
-                for (int i = 0; i < n; i++) {
-                    if (r.footSide[i] != s) continue;
-                    float p[3] = {cs[i].px - o[0], cs[i].py - o[1], cs[i].pz - o[2]};
-                    QRotVec(q, p[0], p[1], p[2]);
-                    cs[i].px = o[0] + p[0]; cs[i].py = o[1] + p[1]; cs[i].pz = o[2] + p[2];
-                    SetQ(cs[i], QNorm(QMul(q, TrQ(cs[i]))));
-                }
+            if (len <= 1.f) return;
+            for (float& x : a) x /= len;
+            const Quat q = AxisAngle(a, roll);
+            const float o[3] = {Fa.px, Fa.py, Fa.pz};
+            for (int i = 0; i < n; i++) {
+                if (r.footSide[i] != s) continue;
+                float p[3] = {cs[i].px - o[0], cs[i].py - o[1], cs[i].pz - o[2]};
+                QRotVec(q, p[0], p[1], p[2]);
+                cs[i].px = o[0] + p[0]; cs[i].py = o[1] + p[1]; cs[i].pz = o[2] + p[2];
+                SetQ(cs[i], QNorm(QMul(q, TrQ(cs[i]))));
             }
-        }
+        };
+        if (roll != 0.f && r.toe[s] >= 0 && !freeOnTop) rollFoot();
         const float F0[3] = {Fb.px, Fb.py, Fb.pz};
         float T0[3] = {0.f, 0.f, 0.f};   // the toe as the game had it
         if (r.toe[s] >= 0) { T0[0] = cs[r.toe[s]].px; T0[1] = cs[r.toe[s]].py; T0[2] = cs[r.toe[s]].pz; }
@@ -694,14 +731,33 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
         float mid0[3];   // the middle of the game's sole (the slope there is the one the game's foot lies on)
         if (r.toe[s] >= 0) SoleMid(keep[r.foot[s]], keep[r.toe[s]], keep[r.calf[s]], mid0);
         else for (int k = 0; k < 3; k++) mid0[k] = F0[k];
+        // 2026-12-08: the rise, along the game's sole normal (no deck only: a snapped sole is seated on the deck)
+        float rise = (board && !riseUp) || !std::isfinite(f.rise[s]) ? 0.f : std::max(kFootRiseMin, std::min(kFootRiseMax, f.rise[s]));
+        if (board) rise = std::max(0.f, rise);
+        float riseDir[3] = {0.f, 0.f, 0.f};
+        if (rise != 0.f) {
+            if (riseUp) for (int c = 0; c < 3; c++) riseDir[c] = riseUp[c];
+            else FootUp(cs, r, s, nullptr, riseDir);
+        }
+        float back[3] = {0.f, 0.f, 0.f};   // slideOff: the slide the deck's outline took back (deck's plane)
+        float slideV[3] = {0.f, 0.f, 0.f};
+        float bu0[3] = {0.f, 0.f, 1.f};
+        if (board) Axis(board->q, 2, bu0);
+        auto took = [&](const float before[3], const float after[3]) {
+            float d[3] = {before[0] - after[0], before[1] - after[1], before[2] - after[2]};
+            const float u = Dot3(d, bu0);
+            for (int c = 0; c < 3; c++) back[c] += d[c] - u * bu0[c];
+        };
         auto place = [&](float k, float Fn[3]) {
             kUsed = k;
             shoe = false;
+            back[0] = back[1] = back[2] = 0.f;
             for (int i = 0; i < n; i++) if (r.footSide[i] == s) cs[i] = keep[i];
             float v[3];
             SlideVector(qf, board, sl0 * k, sl1 * k, v);
+            for (int c = 0; c < 3; c++) slideV[c] = v[c];
             for (int c = 0; c < 3; c++) Fn[c] = F0[c] + v[c];
-            if (board) KeepOnDeck(*board, F0, Fn);
+            if (board) { const float b0[3] = {Fn[0], Fn[1], Fn[2]}; KeepOnDeck(*board, F0, Fn); took(b0, Fn); }
             for (int i = 0; i < n; i++) {   // the foot and its toes: turned about the ankle, then slid
                 if (r.footSide[i] != s) continue;
                 float p[3] = {cs[i].px - F0[0], cs[i].py - F0[1], cs[i].pz - F0[2]};
@@ -709,13 +765,19 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
                 cs[i].px = Fn[0] + p[0]; cs[i].py = Fn[1] + p[1]; cs[i].pz = Fn[2] + p[2];
                 SetQ(cs[i], QNorm(QMul(qt, TrQ(cs[i]))));
             }
+            if (rise != 0.f && !board) {   // the whole shoe, its tilt kept
+                for (int c = 0; c < 3; c++) Fn[c] += riseDir[c] * rise;
+                for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px += riseDir[0] * rise; cs[i].py += riseDir[1] * rise; cs[i].pz += riseDir[2] * rise; }
+            }
             if (board && r.toe[s] >= 0) {   // the middle of the sole stays on the deck (2026-12-05, review: SoleMid, the
                 float m[3], mL[3];          // point the snap's roll uses, no longer the ankle -> ball line flat on the deck)
                 SoleMid(cs[r.foot[s]], cs[r.toe[s]], cs[r.calf[s]], m);
                 const FTr& T = cs[r.toe[s]];
                 for (int c = 0; c < 3; c++) mL[c] = m[c] - (&T.px)[c];
                 QRotVec(QInv(TrQ(T)), mL[0], mL[1], mL[2]);
+                const float b0[3] = {Fn[0], Fn[1], Fn[2]};
                 KeepShoePointOnDeck(cs, n, r, s, *board, F0, T0, -kFlatFootHold, Fn, mL, mid0);
+                took(b0, Fn);
             }
             // 2026-12-05 (owner: the contact point must stay exactly where it is while the heel rises): ONE anchor, the
             // shoe's tip, taken here (after the slide and turn) and used by the snap, the outline and the heel lift
@@ -723,7 +785,7 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
             FootUp(cs, r, s, nullptr, up);   // 2026-12-05: on the sole's own plane (a point of the shoe's sole)
             const bool anchored = ShoeTipAnchor(cs, r, s, up, tipL);
             if (board && anchored) { ConformFoot(cs, n, r, s, *board, tipL, mid0, Fn, heelL, flat); shoe = true; }   // snapped onto the deck's surface
-            if (board && anchored && lift > 1e-3f) {
+            if (board && anchored && lift > 1e-3f && !freeOnTop) {
                 // heel up: the anchor kept inside the deck's outline BEFORE the lift (the lift no longer moves it); moved
                 // there in the deck's plane, it is snapped again at its new spot (the roll: the change of slope since the
                 // pose just before that move). 2026-12-05: up to 3 passes, the snap's roll and pitch on a kick move the
@@ -732,17 +794,36 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
                 for (int pass = 0; pass < 3; pass++) {
                     float mid1[3];
                     SoleMid(cs[r.foot[s]], cs[r.toe[s]], cs[r.calf[s]], mid1);
+                    const float b0[3] = {Fn[0], Fn[1], Fn[2]};
                     if (!KeepShoePointOnDeck(cs, n, r, s, *board, F0, T0, kShoeTipAhead, Fn, tipL)) break;
+                    took(b0, Fn);
                     ConformFoot(cs, n, r, s, *board, tipL, mid1, Fn, heelL, flat);
                 }
             }
-            if (std::fabs(lift) >= 1e-3f) LiftFoot(cs, n, r, s, lift, board, Fn, anchored ? tipL : nullptr);
-            if (board && anchored && lift > 1e-3f) {   // heel up: the whole shoe TipHeelUpDrop lower along the deck's up (pelvis.h),
+            if (std::fabs(lift) >= 1e-3f && !freeOnTop) LiftFoot(cs, n, r, s, lift, board, Fn, anchored ? tipL : nullptr, inAir && !board);
+            if (board && anchored && lift > 1e-3f && !freeOnTop) {   // heel up: the whole shoe TipHeelUpDrop lower along the deck's up (pelvis.h),
                 float bu[3];                            // so the tip goes down where it stands (heel and ball are off the deck)
                 Axis(board->q, 2, bu);
                 const float d = TipHeelUpDrop(lift);
                 for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px -= bu[0] * d; cs[i].py -= bu[1] * d; cs[i].pz -= bu[2] * d; }
                 for (int c = 0; c < 3; c++) Fn[c] -= bu[c] * d;
+            }
+            if (rise != 0.f && board) {   // seated, then the whole shoe raised as it is (the automatic seating)
+                for (int c = 0; c < 3; c++) Fn[c] += riseDir[c] * rise;
+                for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px += riseDir[0] * rise; cs[i].py += riseDir[1] * rise; cs[i].pz += riseDir[2] * rise; }
+            }
+            if (slideOff) {   // only what was taken along the slide itself (a seated foot is still held on the deck as before)
+                const float lv = Len3(slideV);
+                const float along = lv > 1e-3f ? std::fmax(0.f, std::fmin(lv, Dot3(back, slideV) / lv)) : 0.f;
+                for (int c = 0; c < 3; c++) back[c] = lv > 1e-3f ? slideV[c] / lv * along : 0.f;
+            }
+            if (slideOff && Len3(back) > 1e-3f) {   // carried on past the outline, as it is
+                for (int c = 0; c < 3; c++) Fn[c] += back[c];
+                for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px += back[0]; cs[i].py += back[1]; cs[i].pz += back[2]; }
+            }
+            if (freeOnTop) {   // then rolled and lifted as in the air: the toes do not bend, the ankle stays
+                if (roll != 0.f && r.toe[s] >= 0) rollFoot();
+                if (std::fabs(lift) >= 1e-3f) LiftFoot(cs, n, r, s, lift, nullptr, Fn, nullptr, true);
             }
         };
         // 2026-12-05 (owner: the sole left the deck near the nose): a slide the leg cannot reach is shortened until it can
@@ -763,6 +844,7 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
             place(lo, Fn);
         }
         SolveLeg(cs, n, r, s, F0, Fn);
+        if (pastOut) pastOut[s] = Len3(back);
         if (on < 0.999f) {   // on the way between free and attached
             // down the chain, each bone in its parent's frame (as Player::BlendLegsToward: blending the positions
             // themselves cuts the arcs and shortens the leg)
@@ -800,6 +882,128 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
     return ApplyKneeOut(cs, r, f.knee) || done;
 }
 
+// 2026-12-08 (owner: "Feet snap the board" automatic, each foot on its own, by how near its sole is to the deck): how
+// far the lowest of the shoe's heel, ball and tip is over the deck's surface (cm; far off the deck's outline: kSeatNone)
+float SoleGapOverDeck(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b) {
+    if (r.toe[s] < 0) return kSeatNone;
+    const FTr &F = cs[r.foot[s]], &T = cs[r.toe[s]];
+    float sN[3];
+    SoleNormal(F, cs[r.calf[s]], sN);
+    const float A[3] = {F.px, F.py, F.pz}, B[3] = {T.px, T.py, T.pz};
+    const float h = (A[0] - B[0]) * sN[0] + (A[1] - B[1]) * sN[1] + (A[2] - B[2]) * sN[2];
+    float H[3], fwd[3];
+    for (int k = 0; k < 3; k++) { H[k] = A[k] - sN[k] * h; fwd[k] = B[k] - H[k]; }
+    const float lf = Len3(fwd);
+    if (lf < 1e-3f) return kSeatNone;
+    float Tip[3];
+    for (int k = 0; k < 3; k++) Tip[k] = B[k] + fwd[k] / lf * kShoeTipAhead;
+    float dx[3], dy[3], up[3];
+    Axis(b.q, 0, dx); Axis(b.q, 1, dy); Axis(b.q, 2, up);
+    float g = 1e9f;
+    const float* pts[3] = {H, B, Tip};
+    for (const float* p : pts) {
+        const float d[3] = {p[0] - b.p[0], p[1] - b.p[1], p[2] - b.p[2]};
+        const float x = Dot3(d, dx), y = Dot3(d, dy);
+        if (std::fabs(x) > kDeckFootHalfLength + 8.f + 4.f || std::fabs(y) > kDeckFootHalfWidth + 4.f) continue;   // past the deck
+        g = std::fmin(g, Dot3(d, up) - kDeckTopOverFlipper - kSoleOverDeck - DeckKick(x));
+    }
+    return g > 1e8f ? kSeatNone : g;
+}
+
+float SeatWeight(float gap) {
+    if (gap <= kSeatFull) return 1.f;
+    if (gap >= kSeatNone) return 0.f;
+    const float u = (kSeatNone - gap) / (kSeatNone - kSeatFull);
+    return u * u * (3.f - 2.f * u);
+}
+
+// leg s of out (thigh, calf, foot, toes) set between a (w = 0) and b (w = 1), each bone in its parent's frame, rebuilt
+// down from out's pelvis (the same in all three). out may be a or b.
+static void BlendLegChain(FTr* out, const FTr* a, const FTr* b, float w, const PelvisRig& r, int s, int n) {
+    int chain[16], nc = 0;
+    chain[nc++] = r.thigh[s];
+    chain[nc++] = r.calf[s];
+    chain[nc++] = r.foot[s];
+    for (int i = 0; i < n && nc < 16; i++) if (r.footSide[i] == s && i != r.foot[s]) chain[nc++] = i;
+    auto parentOf = [&](int i) { return i == r.thigh[s] ? r.pelvis : i == r.calf[s] ? r.thigh[s] : i == r.foot[s] ? r.calf[s] : r.foot[s]; };
+    if (w <= 0.f || w >= 1.f) {
+        const FTr* src = w >= 1.f ? b : a;
+        if (src != out) for (int k = 0; k < nc; k++) out[chain[k]] = src[chain[k]];
+        return;
+    }
+    Quat lq[16];
+    float lp[16][3];
+    for (int k = 0; k < nc; k++) {   // all read before any is rebuilt
+        const int i = chain[k], p = parentOf(i);
+        Quat qa = QMul(QInv(TrQ(a[p])), TrQ(a[i])), qb = QMul(QInv(TrQ(b[p])), TrQ(b[i]));
+        float pa[3] = {a[i].px - a[p].px, a[i].py - a[p].py, a[i].pz - a[p].pz};
+        float pb[3] = {b[i].px - b[p].px, b[i].py - b[p].py, b[i].pz - b[p].pz};
+        QRotVec(QInv(TrQ(a[p])), pa[0], pa[1], pa[2]);
+        QRotVec(QInv(TrQ(b[p])), pb[0], pb[1], pb[2]);
+        lq[k] = QSlerp(qa, qb, w);
+        for (int c = 0; c < 3; c++) lp[k][c] = pa[c] + (pb[c] - pa[c]) * w;
+    }
+    for (int k = 0; k < nc; k++) {
+        const int i = chain[k], p = parentOf(i);
+        float o[3] = {lp[k][0], lp[k][1], lp[k][2]};
+        QRotVec(TrQ(out[p]), o[0], o[1], o[2]);
+        out[i].px = out[p].px + o[0]; out[i].py = out[p].py + o[1]; out[i].pz = out[p].pz + o[2];
+        SetQ(out[i], QNorm(QMul(TrQ(out[p]), lq[k])));
+    }
+}
+
+bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, const BoardPose* board, FeetProbe* probe, SoleTilt tilt) {
+    if (!board || !f.autoSeat) return ApplyBoardFeetImpl(cs, n, r, f, board, probe, tilt, false);
+    if (!cs || !r.Ok() || (int)r.footSide.size() != n) return false;
+    bool done = false;
+    std::vector<FTr> air, seat, top;
+    for (int s = 0; s < 2; s++) {
+        if (!f.Side(s)) continue;
+        BoardFeet one = f;   // this side alone
+        const int o = 1 - s;
+        one.knee[o] = one.turn[o] = one.lift[o] = one.roll[o] = one.rise[o] = one.slide[o][0] = one.slide[o][1] = 0.f;
+        one.placed[o] = false;
+        one.autoSeat = false;
+        // 2026-12-08 (owner: the foot jumped as it left the deck, the ring shook). Measured on the Manual recording: the
+        // game holds that shoe heel up (16 deg, the ankle 6 cm over the seated one), so a blend between "seated" and
+        // "the game's foot" driven by the user's rise crossed 6 cm in 3 cm of drag. Now:
+        // - seated or not is the GAME's choice: the gap of the game's foot (slid only; never the rise, a turn, a heel /
+        //   toe lift or a roll: those pivot on the sole and must not take a seated foot off);
+        // - the rise lifts whichever pose straight along the deck's up, so it moves the foot 1:1;
+        // - a seated foot raised off the deck straightens its toes over the same 2 -> 5 cm (no bend in the air).
+        float up[3];
+        Axis(board->q, 2, up);
+        const float rise = std::isfinite(one.rise[s]) ? std::max(kFootRiseMin, std::min(kFootRiseMax, one.rise[s])) : 0.f;
+        // seated or not: the game's own foot (review 2026-12-08: a slid foot measured here dived under the tilted deck,
+        // then jumped 13 cm past its end; the slide is now the seated foot's own, carried past the outline)
+        const float gap = SoleGapOverDeck(cs, r, s, *board);
+        const float w = SeatWeight(gap);
+        // in the air: moved from the game's foot, nothing holds it to the deck, the toes do not bend
+        air.assign(cs, cs + n);
+        done = ApplyBoardFeetImpl(air.data(), n, r, one, nullptr, nullptr, tilt, true, up) || done;
+        if (w > 0.f) {
+            seat.assign(cs, cs + n);
+            float past[2] = {0.f, 0.f};
+            ApplyBoardFeetImpl(seat.data(), n, r, one, board, probe, tilt, false, up, false, past);
+            // off the deck (raised, or slid past its outline): the toes straighten, a lift / roll as in the air
+            const float straight = 1.f - SeatWeight(std::fmax(rise, past[s]));
+            if (straight > 0.f && (one.lift[s] != 0.f || one.roll[s] != 0.f)) {   // raised: its lift and roll as in the air
+                top.assign(cs, cs + n);
+                ApplyBoardFeetImpl(top.data(), n, r, one, board, nullptr, tilt, false, up, true);   // (carried past the same way)
+                BlendLegChain(seat.data(), seat.data(), top.data(), straight, r, s, n);
+            }   // the toes as the game has them (each in the foot's frame)
+            if (straight > 0.f && r.toe[s] >= 0) {   // the toe bone alone, as the snap bends it
+                const int i = r.toe[s];
+                const Quat qf = TrQ(seat[r.foot[s]]), qg = TrQ(cs[r.foot[s]]);
+                const Quat lb = QMul(QInv(qf), TrQ(seat[i])), lg = QMul(QInv(qg), TrQ(cs[i]));
+                SetQ(seat[i], QNorm(QMul(qf, QSlerp(lb, lg, straight))));
+            }
+        }
+        BlendLegChain(cs, air.data(), seat.data(), w, r, s, n);
+    }
+    return done;
+}
+
 BoardFeet MirrorBoardFeet(const FTr* cs, const PelvisRig& r, const BoardFeet& f) {
     BoardFeet m;
     float hip[3];
@@ -812,7 +1016,9 @@ BoardFeet MirrorBoardFeet(const FTr* cs, const PelvisRig& r, const BoardFeet& f)
         m.on[o] = f.on[s];
         m.roll[o] = -f.roll[s];   // a mirror rolls the other way
         m.lift[o] = f.lift[s];   // a heel stays a heel
+        m.rise[o] = f.rise[s];   // along the sole's normal: the same on the other foot
         m.snap = f.snap;
+        m.autoSeat = f.autoSeat;
         float ax[3], ay[3], az[3], bx[3], by[3], bz[3];
         Axis(TrQ(cs[r.foot[s]]), 0, ax); Axis(TrQ(cs[r.foot[s]]), 1, ay); Axis(TrQ(cs[r.foot[s]]), 2, az);
         Axis(TrQ(cs[r.foot[o]]), 0, bx); Axis(TrQ(cs[r.foot[o]]), 1, by); Axis(TrQ(cs[r.foot[o]]), 2, bz);

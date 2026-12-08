@@ -51,8 +51,9 @@ TEST(every_kind_riding_clip_has_board_feet) {
     Clip back;
     CHECK(!text.empty() && ParseClip(text, "r", back, err) && back.boardFeet.snap && back.boardFeet.turn[0] == 10.f);
     CHECK(text.find(R"("snap")") == std::string::npos);   // on is what a riding clip reads without it
-    d.SetFeetSnap(false, 0.f);   // off: the legs are free, the pose stays
-    CHECK(!d.BoardFeetOn() && d.IsEditable(thigh) && d.IsEditable(foot));
+    d.SetFeetSnap(false, 0.f);   // 2026-12-08 off: still moves from the game's foot (not seated), never free leg keys
+    CHECK(d.BoardFeetOn() && d.FeetRiseMode() && !d.IsEditable(thigh) && !d.IsEditable(foot));
+    CHECK(d.FeetAt(0.f).turn[0] == 10.f);
     d.SetFeetSnap(true, 0.f);
     CHECK(d.BoardFeetOn() && !d.IsEditable(thigh));
 }

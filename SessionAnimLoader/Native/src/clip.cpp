@@ -297,8 +297,12 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
             c.boardFeet.lift[s] = (float)li;
             double ro;
             if (!OptNum(f, "roll", 0, ro, err, fld + ".roll")) return false;
-            if (std::fabs(ro) > kFootRollMax) return Fail(err, fld + ".roll: -8 to 8 degrees expected");
+            if (std::fabs(ro) > kFootRollFreeMax) return Fail(err, fld + ".roll: -90 to 90 degrees expected");
             c.boardFeet.roll[s] = (float)ro;
+            double ri;   // 2026-12-08
+            if (!OptNum(f, "rise", 0, ri, err, fld + ".rise")) return false;
+            if (ri < kFootRiseMin || ri > kFootRiseMax) return Fail(err, fld + ".rise: -10 to 40 cm expected");
+            c.boardFeet.rise[s] = (float)ri;
             if (!OptBool(f, "on", false, c.boardFeet.placed[s], err, fld + ".on")) return false;
             if (const JValue* sl = f ? f->get("slide") : nullptr) {
                 if (sl->t != JValue::Arr || sl->a.size() != 2) return Fail(err, fld + ".slide: [cm, cm] expected");
@@ -328,14 +332,16 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
                 if (interp != "smooth" && interp != "linear" && interp != "step") return Fail(err, field + ".interp: 'smooth', 'linear' or 'step' expected");
                 PosKey a{(float)t->n, {(float)knee, (float)slide[0], (float)slide[1]}, interp == "smooth"};
                 a.step = interp == "step";
-                double roll;
+                double roll, rise;
                 bool on = true;
-                if (!OptNum(&key, "roll", 0, roll, err, field + ".roll") || !OptBool(&key, "on", true, on, err, field + ".on")) return false;
-                if (std::fabs(roll) > kFootRollMax) return Fail(err, field + ".roll: -8 to 8 degrees expected");
+                if (!OptNum(&key, "roll", 0, roll, err, field + ".roll") || !OptBool(&key, "on", true, on, err, field + ".on") ||
+                    !OptNum(&key, "rise", 0, rise, err, field + ".rise")) return false;
+                if (std::fabs(roll) > kFootRollFreeMax) return Fail(err, field + ".roll: -90 to 90 degrees expected");
+                if (rise < kFootRiseMin || rise > kFootRiseMax) return Fail(err, field + ".rise: -10 to 40 cm expected");
                 PosKey b = a;
                 b.v[0] = (float)turn; b.v[1] = (float)lift; b.v[2] = (float)roll;
-                PosKey o = a;
-                o.v[0] = on ? 1.f : 0.f; o.v[1] = o.v[2] = 0.f;
+                PosKey o = a;   // feetC: on, rise (2026-12-08), -
+                o.v[0] = on ? 1.f : 0.f; o.v[1] = (float)rise; o.v[2] = 0.f;
                 o.smooth = false; o.step = a.step;
                 c.feetC[s].push_back(o);
                 if (!c.feetA[s].empty() && !(a.t > c.feetA[s].back().t)) return Fail(err, field + ".t: t values must be strictly increasing");
@@ -478,6 +484,7 @@ std::string ClipToJson(const Clip& c) {
                     JPut(key, "lift", JNum(r.v[1]));
                     if (r.v[2] != 0.f) JPut(key, "roll", JNum(r.v[2]));
                     if (c.feetC[s][i].v[0] < 0.5f) JPut(key, "on", JBool(false));
+                    if (c.feetC[s][i].v[1] != 0.f) JPut(key, "rise", JNum(c.feetC[s][i].v[1]));   // 2026-12-08
                     JPut(key, "interp", JStr(a.step ? "step" : a.smooth ? "smooth" : "linear"));
                     keys.a.push_back(std::move(key));
                 }
@@ -497,6 +504,7 @@ std::string ClipToJson(const Clip& c) {
             if (b.turn[s] != 0.f) JPut(f, "turn", JNum(b.turn[s]));
             if (b.lift[s] != 0.f) JPut(f, "lift", JNum(b.lift[s]));
             if (b.roll[s] != 0.f) JPut(f, "roll", JNum(b.roll[s]));
+            if (b.rise[s] != 0.f) JPut(f, "rise", JNum(b.rise[s]));   // 2026-12-08
             if (b.placed[s]) JPut(f, "on", JBool(true));
             JPut(bf, side[s], std::move(f));
         }
@@ -690,6 +698,7 @@ Quat EvalClipTrack(const Clip& c, const Track& tr, float t, bool loop) {
 }
 BoardFeet EvalBoardFeet(const Clip& c, float t, bool loop) {
     BoardFeet f = c.boardFeet;
+    f.autoSeat = FeetFollowGame(c.states);   // 2026-12-08: each foot seated by itself when near the deck
     for (int s = 0; s < 2; s++) {
         if (c.feetA[s].empty()) continue;
         float a[3], b[3], o[3] = {1.f, 0.f, 0.f};
@@ -698,6 +707,7 @@ BoardFeet EvalBoardFeet(const Clip& c, float t, bool loop) {
         f.knee[s] = a[0]; f.slide[s][0] = a[1]; f.slide[s][1] = a[2];
         if (c.feetC[s].size() == c.feetA[s].size()) EvalPelvis(c.feetC[s], t, c.duration, loop, o);
         f.turn[s] = b[0]; f.lift[s] = b[1]; f.roll[s] = b[2];
+        f.rise[s] = c.feetC[s].size() == c.feetA[s].size() ? o[1] : 0.f;   // 2026-12-08
         f.on[s] = o[0] < 0.f ? 0.f : o[0] > 1.f ? 1.f : o[0];
         f.placed[s] = f.on[s] > 1e-3f;
     }

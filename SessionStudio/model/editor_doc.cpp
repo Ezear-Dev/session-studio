@@ -792,12 +792,12 @@ void EditorDoc::SetHold(bool on, float t) {
             BoardFeet& b = clip_.boardFeet;
             for (int s = 0; s < 2; s++) {
                 if (clip_.feetA[s].empty()) continue;   // a side without keys keeps its constants (and "attached")
-                b.knee[s] = seen.knee[s]; b.turn[s] = seen.turn[s]; b.lift[s] = seen.lift[s]; b.roll[s] = seen.roll[s];
+                b.knee[s] = seen.knee[s]; b.turn[s] = seen.turn[s]; b.lift[s] = seen.lift[s]; b.roll[s] = seen.roll[s]; b.rise[s] = seen.rise[s];
                 b.slide[s][0] = seen.slide[s][0]; b.slide[s][1] = seen.slide[s][1]; b.on[s] = seen.on[s];
-                if (b.on[s] < 0.5f) b.knee[s] = b.turn[s] = b.lift[s] = b.roll[s] = b.slide[s][0] = b.slide[s][1] = 0.f;
+                if (b.on[s] < 0.5f) b.knee[s] = b.turn[s] = b.lift[s] = b.roll[s] = b.rise[s] = b.slide[s][0] = b.slide[s][1] = 0.f;
                 // attached with every value at zero: said, else it would read as the game's untouched foot
                 b.placed[s] = b.on[s] >= 0.5f && b.knee[s] == 0.f && b.turn[s] == 0.f && b.lift[s] == 0.f &&
-                              b.roll[s] == 0.f && b.slide[s][0] == 0.f && b.slide[s][1] == 0.f;
+                              b.roll[s] == 0.f && b.slide[s][0] == 0.f && b.slide[s][1] == 0.f && b.rise[s] == 0.f;
                 b.on[s] = 1.f;
             }
             for (int s = 0; s < 2; s++) { clip_.feetA[s].clear(); clip_.feetB[s].clear(); clip_.feetC[s].clear(); }

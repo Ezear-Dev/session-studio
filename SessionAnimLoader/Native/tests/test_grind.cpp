@@ -97,7 +97,7 @@ TEST(grind_board_feet_slide_turn_field) {
     Clip back;
     CHECK(ParseClip(ClipToJson(c), "k", back, err));
     CHECK(ClipToJson(back) == ClipToJson(c));
-    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"slide":[50,0]}}})", "k", back, err));
+    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"slide":[90,0]}}})", "k", back, err));
 }
 
 TEST(grind_board_feet_lift_field) {

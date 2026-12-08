@@ -89,6 +89,10 @@ inline bool FeetOnBoardKind(uint32_t states) {
     return (states & kOnBoard) != 0 && (states & kOff) == 0;
 }
 inline bool DefaultFeetSnap(uint32_t states) { return (states & (ST_Trick | ST_Landing)) == 0; }
+// 2026-12-08 (owner: "never stop the game from holding the feet on the board"): in these kinds (on the board, not a trick
+// or a landing) a foot is only ever moved FROM the game's own foot (boardFeet), never posed by leg keys, so it keeps
+// following the board's physics. "Feet snap the board" then only says whether the sole is also seated on the deck.
+inline bool FeetFollowGame(uint32_t states) { return FeetOnBoardKind(states) && (states & (ST_Trick | ST_Landing)) == 0; }
 inline bool HasFeetKeys(const Clip& c) { return !c.feetA[0].empty() || !c.feetA[1].empty(); }
 inline bool HasBoardFeet(const Clip& c) { return c.boardFeet.Any() || HasFeetKeys(c); }
 // the knee and foot settings at t (snap as the clip's); nothing allocated

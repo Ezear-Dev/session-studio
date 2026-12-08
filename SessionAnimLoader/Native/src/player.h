@@ -74,6 +74,7 @@ public:
     int PostApply(FTr* cs, int n);
     FeetProbe LastFeet() const { return probe_; }   // 2026-12-05: diagnostic (copied: written by the post pass)
     int PostLegs(FTr* cs);         // the leg replay and anti-stretch of PostApply
+    void RefOffsetsForFeet(FTr* cs);   // 2026-12-08: legs of placed feet rebuilt with the reference offsets (measured first)
     void BlendLegsToward(FTr* cs, const FTr* game, float w);   // PostApply: the placed legs back toward the game's
     // Game local rotations (before our layer) read on the last applied frame.
     void SnapshotGameLocals(Quat* out, int n) const;

@@ -55,7 +55,7 @@ bool EditorDoc::OriginBoard(float tOrigin, BoardPose& out) const {
 // 2026-12-07 (step 6): as the mod does out of a grind, the feet follow the deck's orientation only while it is within 45 deg
 // of upright; upside down (a flip) it is not turned under them: here, the board's heading with its up straight, where it is
 bool EditorDoc::DeckFor(float t, BoardPose& out) const {
-    if (!clip_.boardFeet.snap || !BoardAt(t, out)) return false;
+    if (!(clip_.boardFeet.snap || FeetFollowGame(clip_.states)) || !BoardAt(t, out)) return false;   // 2026-12-08: automatic seating needs the deck
     if (clip_.states & ST_Grind) return true;
     float up[3] = {0.f, 0.f, 1.f}, x[3] = {1.f, 0.f, 0.f};
     QRotVec(out.q, up[0], up[1], up[2]);

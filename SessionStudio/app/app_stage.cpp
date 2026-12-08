@@ -700,7 +700,12 @@ void App::ViewPanel() {
             Quat ringQ = QIdent;
             float tax[3];
             float rax[3] = {0.f, 0.f, 0.f};
-            if (turn && doc_.BoardFootTurnAxis(side, t_, tax)) {
+            if (turn && ringPinned_) {   // the gesture's own ring, unchanged until it ends
+                ringQ = ringPinQ_;
+                for (int k = 0; k < 3; k++) { tax[k] = ringPinTax_[k]; rax[k] = ringPinRax_[k]; }
+                const FTr r = Disp(FTr{ringQ.x, ringQ.y, ringQ.z, ringQ.w, ringPinPos_[0], ringPinPos_[1], ringPinPos_[2], 0, 1, 1, 1, 0});
+                hm = r;
+            } else if (turn && doc_.BoardFootTurnAxis(side, t_, tax)) {
                 const float x[3] = {1.f, 0.f, 0.f};
                 ringQ = ShortestArc(x, tax);
                 if (doc_.BoardFootRollAxis(side, t_, rax)) {   // the ring's Z along the shoe (square to the turn axis)
@@ -719,8 +724,13 @@ void App::ViewPanel() {
             }
             BoneMatrix(hm, m);
             const float given[3] = {m[12], m[13], m[14]};
+            const bool ringBuilt = turn && !ringPinned_;
+            const float ringAt[3] = {cs[joint].px, cs[joint].py, cs[joint].pz};
             ImGuizmo::SetGizmoSizeClipSpace(turn ? kRingSize : kArrowSize);
-            if (ImGuizmo::Manipulate(view, proj, turn ? (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Z) : ImGuizmo::TRANSLATE, turn ? ImGuizmo::LOCAL : ImGuizmo::WORLD, m)) {
+            // 2026-12-08: with the snap off the vertical arrow raises the foot, so the heel / toes get their own ring (Y)
+            const bool riseMode = doc_.FeetRiseMode();
+            const ImGuizmo::OPERATION rings = riseMode ? (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Y | ImGuizmo::ROTATE_Z) : (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Z);
+            if (ImGuizmo::Manipulate(view, proj, turn ? rings : ImGuizmo::TRANSLATE, turn ? ImGuizmo::LOCAL : ImGuizmo::WORLD, m)) {
                 if (!dragCheckpointed_) { doc_.Checkpoint(knee ? "knee" : turn ? "foot turn" : "foot"); dragCheckpointed_ = true; if (!knee && !turn) doc_.BoardKneeLockBegin(side, t_); }
                 if (!knee) boardDragSide_ = side;
                 const float target[3] = {m[12], -m[13], m[14]};
@@ -732,15 +742,26 @@ void App::ViewPanel() {
                         const Quat step = QNorm(QMul(UndispQ(qd), QInv(ringQ)));
                         const float turnBy = TwistAboutDeg(step, tax);
                         const float rollBy = TwistAboutDeg(step, rax);
+                        // the ring's Y (rax x tax): a turn that takes the toes up is a toe lift (BoardFeet::lift < 0)
+                        const float pax[3] = {rax[1] * tax[2] - rax[2] * tax[1], rax[2] * tax[0] - rax[0] * tax[2], rax[0] * tax[1] - rax[1] * tax[0]};
+                        const float pitchBy = riseMode ? TwistAboutDeg(step, pax) : 0.f;
                         // one gesture, one ring: the first step says which (2026-12-06: a roll drag must never turn)
-                        if (!rollLock_ && std::max(std::fabs(rollBy), std::fabs(turnBy)) > 0.05f) rollLock_ = std::fabs(rollBy) > std::fabs(turnBy) ? 2 : 1;
-                        if (rollLock_ == 2) doc_.BoardFootRollBy(side, rollBy, t_);
+                        const float most = std::max({std::fabs(rollBy), std::fabs(turnBy), std::fabs(pitchBy)});
+                        if (!rollLock_ && most > 0.05f) rollLock_ = std::fabs(pitchBy) == most ? 3 : std::fabs(rollBy) == most ? 2 : 1;
+                        if (rollLock_ == 3) doc_.BoardFootLiftBy(side, -pitchBy, t_);
+                        else if (rollLock_ == 2) doc_.BoardFootRollBy(side, rollBy, t_);
                         else if (rollLock_ == 1) doc_.BoardFootTurnBy(side, turnBy, t_);
                         const BoardFeet shown = doc_.FeetAt(t_);
                         char msg[80];
-                        snprintf(msg, sizeof(msg), rollLock_ == 2 ? "roll on the edge: %.0f deg (at most 8)" : "turn flat: %.0f deg", rollLock_ == 2 ? shown.roll[side] : shown.turn[side]);
+                        if (rollLock_ == 3) snprintf(msg, sizeof(msg), "heel up / toes up: %.0f deg", shown.lift[side]);
+                        else snprintf(msg, sizeof(msg), rollLock_ == 2 ? (riseMode ? "roll on its length: %.0f deg (at most 90)" : "roll on the edge: %.0f deg (at most 8)") : "turn flat: %.0f deg", rollLock_ == 2 ? shown.roll[side] : shown.turn[side]);
                         if (status_ != msg) Status(msg);
                     }
+                } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2] && riseMode) {
+                    ok = doc_.BoardFootRiseTo(side, target, t_);   // the vertical arrow, snap off: the whole foot up or down
+                    char msg[64];
+                    snprintf(msg, sizeof(msg), "foot height: %.1f cm from the game's foot", doc_.FeetAt(t_).rise[side]);
+                    if (status_ != msg) Status(msg);
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2])
                     ok = doc_.BoardFootLiftTo(side, target, t_);   // the vertical arrow: heel up, or toes up going down
                 else ok = doc_.BoardFootTo(side, target, t_);     // the other arrows: slide on the deck
@@ -749,6 +770,11 @@ void App::ViewPanel() {
                 if (doc_.TakeDetached()) Status("the foot came off the board: drag it freely, bring it back near the deck to attach it");
             }
             usingGizmo = ImGuizmo::IsUsing();
+            if (usingGizmo && ringBuilt) {   // the first frame of a ring gesture: keep this ring until it ends
+                ringPinned_ = true;
+                ringPinQ_ = ringQ;
+                for (int k = 0; k < 3; k++) { ringPinPos_[k] = ringAt[k]; ringPinTax_[k] = tax[k]; ringPinRax_[k] = rax[k]; }
+            }
             ImVec2 a;
             if (P(dcs[joint], a)) dl->AddCircle(a, 9.f, kColSel, 0, 2.f);
         }
@@ -845,7 +871,7 @@ void App::ViewPanel() {
         // 2026-12-07 (owner): a held manual keeps a board slide / turn as leg keys once the arrow is released
         if (boardDragSide_ >= 0 && dragCheckpointed_) doc_.SettleBoardSlide(boardDragSide_, t_);
         boardDragSide_ = -1;
-        dragCheckpointed_ = false; rollLock_ = 0; doc_.BoardKneeLockEnd();
+        dragCheckpointed_ = false; rollLock_ = 0; ringPinned_ = false; doc_.BoardKneeLockEnd();
     }
 
     // ImGuizmo remembers where its last handle was: it only counts when a handle was drawn this frame (else, once nothing

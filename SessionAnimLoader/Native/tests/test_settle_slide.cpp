@@ -1,6 +1,6 @@
-// 2026-12-07 (owner, a new Manual: the front foot slid about 17 cm on the board twisted the shin in game until Feet snap
-// the board was unticked and ticked again): at the end of a board gesture, a held Manual keeps the slide as leg keys and
-// the foot stays attached ("on": true), the pose unchanged. Grinds are not changed.
+// 2026-12-07 (owner, a new Manual: the front foot slid about 17 cm on the board twisted the shin in game): a held Manual
+// kept the slide as leg keys at the end of a board gesture. 2026-12-08 (owner): turned off, leg keys cut the foot loose
+// from the board in game; the slide stays a board setting. Grinds were never changed.
 #include "check.h"
 #include "../src/board.h"
 #include "../src/figure.h"
@@ -41,7 +41,9 @@ bool Slide(EditorDoc& d, float cm, float t) {
 }
 }   // namespace
 
-TEST(manual_board_slide_settles_into_leg_keys) {
+// 2026-12-08 (owner: never stop the game from holding the feet on the board): no longer settled into leg keys, a manual
+// keeps its slide as a move from the game's foot (leg keys would cut the foot loose from the board in game)
+TEST(manual_board_slide_stays_a_move_from_the_games_foot) {
     EditorDoc d;
     if (!OpenMove(d, ST_Manual, nullptr)) return;
     const float t = d.HeldViewTime();
@@ -49,24 +51,9 @@ TEST(manual_board_slide_settles_into_leg_keys) {
     CHECK(d.IsHold());
     CHECK(Slide(d, 12.f, t));
     CHECK(std::fabs(d.clip().boardFeet.slide[0][0]) + std::fabs(d.clip().boardFeet.slide[0][1]) > 5.f);
-    std::vector<FTr> before, after;
-    d.ComponentPose(t, before, false);
-    CHECK(d.SettleBoardSlide(0, t));
-    d.ComponentPose(t, after, false);
-    const int f = Bone(d, "AMXX_L_Foot"), c = Bone(d, "AMXX_L_Calf");
-    std::printf("manual slide settled: foot moved %.2f cm, knee %.2f cm\n", Dist(before[f], after[f]), Dist(before[c], after[c]));
-    CHECK(Dist(before[f], after[f]) < 1.f);
-    CHECK(Dist(before[c], after[c]) < 2.f);
-    const BoardFeet& b = d.clip().boardFeet;
-    CHECK(b.placed[0] && b.slide[0][0] == 0.f && b.slide[0][1] == 0.f && b.turn[0] == 0.f && b.Side(0));
-    bool keyed = false;
-    for (const Track& tr : d.clip().tracks) keyed = keyed || tr.bone == "AMXX_L_Thigh";
-    CHECK(keyed);
-    std::string err;
-    CHECK(d.SaveText(err).find("\"on\": true") != std::string::npos);
-    // a small touch afterwards stays a board setting (the snap does it well)
-    CHECK(Slide(d, 0.5f, t));
     CHECK(!d.SettleBoardSlide(0, t));
+    CHECK(std::fabs(d.clip().boardFeet.slide[0][0]) + std::fabs(d.clip().boardFeet.slide[0][1]) > 5.f);
+    for (const Track& tr : d.clip().tracks) CHECK(!IsLegBone(tr.bone));
 }
 
 TEST(grind_board_slide_is_not_settled) {

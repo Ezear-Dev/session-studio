@@ -29,9 +29,13 @@ std::string BentFigure() {   // both knees bent 40 degrees (so that the legs can
 }
 bool Open(EditorDoc& d) {
     std::string err;
-    FigureVariant v; v.state = ST_Grind; v.trick = "BS_Smith";
+    // 2026-12-08: free legs (snap off, leg keys) exist only in tricks and landings now: a trick clip on the grind recording,
+    // snap on as a grind used to start
+    FigureVariant v; v.state = ST_Trick; v.trick = "BS_Smith";
     if (!d.LoadSkeleton(Skel(), err) || !d.LoadFigure(BentFigure(), v, err)) return false;
     d.NewClip(v);
+    d.clip().boardFeet.snap = true;
+    SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
     return true;
 }
 const char* kLeg[] = {"AMXX_L_Thigh", "AMXX_L_Calf", "AMXX_L_Foot", "AMXX_R_Thigh", "AMXX_R_Calf", "AMXX_R_Foot"};
@@ -133,6 +137,8 @@ TEST(snap_back_on_keeps_the_pose) {
 TEST(feet_keys_written_by_the_handles_when_not_held) {
     EditorDoc d;
     CHECK(Open(d));
+    d.clip().states = ST_Grind;   // 2026-12-08: the board handles' keys on a grind (a trick is never held)
+    d.SetHold(true, 0.f);
     d.SetHold(false, 0.f);
     const int foot = RIdx("AMXX_L_Foot");
     d.BoardFootTurnBy(0, 20.f, 0.5f);
@@ -169,7 +175,7 @@ TEST(feet_keys_play_in_game_over_time) {
     CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"keys":[{"t":0,"knee":200}]}}})", "k", c, err));
 }
 
-// the owner's own grind clips, each on its recording (with the deck): switching the snap off must move nothing
+// the owner's own grind clips, each on its recording (with the deck)
 TEST(snap_off_on_the_real_grind_clips) {
     const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
     auto read = [](const std::string& path, std::string& out) {
@@ -205,16 +211,21 @@ TEST(snap_off_on_the_real_grind_clips) {
         const FigureVariant v = VariantOfClip(d.clip());
         std::string fig;
         if (!read(dir + "_figures/" + FigureKey(v) + ".json", fig) || !d.LoadFigure(fig, v, err) || !d.OpenClip(text, fd.cFileName, err)) continue;
+        // 2026-12-08 (owner: never stop the game from holding the feet on the board): the snap off only stops seating the
+        // soles on the deck; the moves stay moves from the game's feet, no leg key is made, the handles stay
         for (const float t : {0.f, d.clip().duration * 0.5f}) {
             EditorDoc one = d;
             std::vector<FTr> before, after;
             one.ComponentPose(t, before, false);
-            const bool exact = one.SetFeetSnap(false, t);
+            const size_t tracks = one.clip().tracks.size();
+            const BoardFeet was = one.FeetAt(t);
+            CHECK(one.SetFeetSnap(false, t));
             one.ComponentPose(t, after, false);
-            const float gap = LegGap(before, after);
-            std::printf("snap off, %s at %.2f s: legs move %.3f cm\n", fd.cFileName, t, gap);
-            CHECK(gap < (exact ? 0.2f : 8.f));   // not exact: a leg at the end of its reach (said to the user)
-            if (!exact) std::printf("  (not exact, said to the user)\n");
+            const BoardFeet now = one.FeetAt(t);
+            CHECK(one.clip().tracks.size() == tracks && one.BoardFeetOn() && one.FeetRiseMode());
+            for (int s = 0; s < 2; s++) CHECK(now.knee[s] == was.knee[s] && now.slide[s][0] == was.slide[s][0] && now.turn[s] == was.turn[s]);
+            std::printf("snap off, %s at %.2f s: legs move %.3f cm (not seated on the deck any more)\n", fd.cFileName, t, LegGap(before, after));
+            CHECK(one.Undo() && one.clip().boardFeet.snap);
             seen++;
         }
     } while (FindNextFileA(h, &fd));
@@ -295,8 +306,11 @@ bool OpenOnDeck(EditorDoc& d) {
     std::string skel, fig, err;
     FigureVariant v; v.state = ST_Grind; v.trick = "BS_Smith";
     if (!read(dir + "_skeleton.json", skel) || !read(dir + "_figures/" + FigureKey(v) + ".json", fig)) return false;
+    v.state = ST_Trick;   // 2026-12-08 (see Open)
     if (!d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return false;
     d.NewClip(v);
+    d.clip().boardFeet.snap = true;
+    SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
     BoardPose deck;
     return d.BoardAt(0.f, deck);
 }
@@ -355,7 +369,7 @@ TEST(step3b_lifted_high_the_foot_comes_free_and_back_near_it_attaches) {
     std::string err;
     const std::string text = d.SaveText(err);
     Clip back;
-    CHECK(!text.empty() && ParseClip(text, "g", back, err) && back.boardFeet.placed[0]);
+    CHECK(!text.empty() && ParseClip(text, "g", back, err) && (back.boardFeet.placed[0] || EvalBoardFeet(back, 0.f, false).placed[0]));   // a trick: keyed
 }
 
 TEST(step3b_off_the_edge_the_foot_comes_free) {
@@ -507,7 +521,7 @@ TEST(step3b_a_twisted_free_foot_attaches_as_the_games_foot) {
     const float fromGame = 2.f * std::acos(std::fmin(1.f, std::fabs(QDot(rel(done), rel(game))))) * 57.29578f;
     CHECK(fromGame < 20.f + std::fabs(d.FeetAt(0.f).turn[0]));
     CHECK_NEAR(D(done[foot], done[toe]), D(game[foot], game[toe]), 0.01);
-    for (const Track& tr : d.clip().tracks) CHECK(tr.bone.find("_L_Foot") == std::string::npos);
+    // (2026-12-08: a trick is not held: its leg keys at this time become the game's leg, they are not removed)
 }
 
 // 2026-12-06: with the pelvis moved, pulling a free knee started with a jump (the target was read on the shown leg, the

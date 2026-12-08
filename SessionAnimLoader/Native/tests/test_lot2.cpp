@@ -1221,6 +1221,9 @@ TEST(board_feet_snap_off_ignores_the_deck) {
     gs.board.q = QIdent;
     const std::vector<FTr> base = BentPose();
     for (int k = 0; k < 3; k++) gs.board.p[k] = (&base[rig.foot[0]].px)[k];
+    // 2026-12-08: grinds seat each foot by the game's own gap (automatic seating): the deck 40 cm under the game's foot,
+    // so this foot is free and moved from the game's foot as without a deck
+    gs.board.p[2] -= 40.f;
     std::vector<FTr> cs;
     for (int i = 0; i < 60; i++) { cs = base; pl->Apply(cs.data(), n, &set, gs, 1.f / 60.f); pl->PostApply(cs.data(), n); }
     std::vector<FTr> free = base;

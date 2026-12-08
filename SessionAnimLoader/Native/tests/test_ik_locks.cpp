@@ -47,8 +47,10 @@ Worst Sweep(const char* label, const char* handle, const char* root, const char*
         FigureVariant v; v.state = ST_Grind; v.trick = "BS_Tail";
         const std::string skel = ReadK(kDirK + "_skeleton.json"), fig = ReadK(kDirK + "_figures/" + FigureKey(v) + ".json");
         std::string err;
+        v.state = ST_Trick;   // 2026-12-08: free legs exist only in tricks and landings now (grind feet follow the game)
         if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return w;
         d.NewClip(v);
+        SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
         const float t = d.HeldViewTime();
         d.SetFeetSnap(false, t);
         d.SetEditTime(t);
@@ -126,8 +128,10 @@ TEST(low_pelvis_foot_pull_goes_on_with_the_slide) {
         FigureVariant v; v.state = ST_Grind; v.trick = "BS_Tail";
         const std::string skel = ReadK(kDirK + "_skeleton.json"), fig = ReadK(kDirK + "_figures/" + FigureKey(v) + ".json");
         std::string err;
+        v.state = ST_Trick;   // 2026-12-08: free legs exist only in tricks and landings now (grind feet follow the game)
         if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return;
         d.NewClip(v);
+        SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
         const float t = d.HeldViewTime();
         d.SetFeetSnap(false, t);
         d.SetEditTime(t);
@@ -181,8 +185,10 @@ TEST(knee_taken_round_its_line_never_flips) {
     FigureVariant v; v.state = ST_Grind; v.trick = "BS_Tail";
     const std::string skel = ReadK(kDirK + "_skeleton.json"), fig = ReadK(kDirK + "_figures/" + FigureKey(v) + ".json");
     std::string err;
+    v.state = ST_Trick;   // 2026-12-08: free legs exist only in tricks and landings now (grind feet follow the game)
     if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return;
     d.NewClip(v);
+    SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
     const float t = d.HeldViewTime();
     d.SetFeetSnap(false, t);
     d.SetEditTime(t);
@@ -231,10 +237,13 @@ TEST(low_pelvis_pull_leaves_no_slide_on_a_free_foot_with_the_snap_on) {
     FigureVariant v; v.state = ST_Grind; v.trick = "BS_Tail";
     const std::string skel = ReadK(kDirK + "_skeleton.json"), fig = ReadK(kDirK + "_figures/" + FigureKey(v) + ".json");
     std::string err;
+    v.state = ST_Trick;   // 2026-12-08: free legs exist only in tricks and landings now (grind feet follow the game)
     if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return;
     d.NewClip(v);
+    SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
     const float t = d.HeldViewTime();
     d.SetEditTime(t);
+    d.SetFeetSnap(true, t);   // a trick reads off by default
     d.Detach(0, t);
     const BoardFeet b0 = d.FeetAt(t);
     if (b0.Side(0) || !b0.snap) { std::printf("BS Tail: left foot still on the deck or snap off, skipped\n"); return; }

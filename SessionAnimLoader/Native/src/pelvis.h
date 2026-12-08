@@ -59,10 +59,27 @@ struct BoardFeet {
     // 1 = the foot is attached to the deck, 0 = free (posed by the leg keys); in between while a keyed clip goes from
     // one to the other
     float on[2] = {1.f, 1.f};
-    bool Side(int s) const { return on[s] > 1e-3f && (placed[s] || knee[s] != 0.f || slide[s][0] != 0.f || slide[s][1] != 0.f || turn[s] != 0.f || lift[s] != 0.f || roll[s] != 0.f); }
+    // 2026-12-08 (owner: never stop the game from holding the feet on the board): cm along the sole's normal (the foot's
+    // own X, away from the sole), from where the game put the foot. Used only without a deck ("Feet snap the board" off):
+    // the foot keeps following the game's foot, so the board, and may stand off it. A snapped foot ignores it.
+    float rise[2] = {0.f, 0.f};
+    // 2026-12-08 (owner): each foot is seated on the deck by itself when its sole comes near it (FeetFollowGame kinds;
+    // never written, set by EvalBoardFeet). Off: "snap" says it for both feet, as before
+    bool autoSeat = false;
+    bool Side(int s) const { return on[s] > 1e-3f && (placed[s] || knee[s] != 0.f || slide[s][0] != 0.f || slide[s][1] != 0.f || turn[s] != 0.f || lift[s] != 0.f || roll[s] != 0.f || rise[s] != 0.f); }
     bool Any() const { return Side(0) || Side(1); }
 };
-constexpr float kKneeOutMax = 60.f, kFootSlideMax = 30.f, kFootTurnMax = 90.f, kHeelLiftMax = 60.f, kTipLiftMax = 40.f, kFootRollMax = 8.f;
+// 2026-12-08 (owner, in Studio: dragging a board foot out, the leg stopped with the knee still bent 70-85 deg): the slide
+// went up to 30 cm from the game's foot; it now goes as far as the leg reaches (ApplyBoardFeet shortens a slide the leg
+// cannot reach). No published mod reads boardFeet yet (it came with v0.32).
+constexpr float kKneeOutMax = 60.f, kFootSlideMax = 80.f, kFootTurnMax = 90.f, kHeelLiftMax = 60.f, kTipLiftMax = 40.f, kFootRollMax = 8.f;
+constexpr float kFootRiseMin = -10.f, kFootRiseMax = 40.f;   // cm, BoardFeet::rise
+// 2026-12-08 (owner: with the snap off the foot could no longer be turned on its length): the roll of a foot NOT seated on
+// the deck (no deck: "Feet snap the board" off) may go this far; a seated sole keeps kFootRollMax
+constexpr float kFootRollFreeMax = 90.f;
+// 2026-12-08: automatic seating. The lowest of heel, ball and tip of the shoe moved in the air: seated in full within
+// kSeatFull cm of the deck's surface, free from kSeatNone, blended between
+constexpr float kSeatFull = 2.f, kSeatNone = 5.f;
 // the deck, for keeping a slid foot on it (the editor's board model: 79.5 x 20.5 cm); the ankle stays this far from
 // the deck's ends. A foot the game already put further out may stay there, never go further.
 constexpr float kDeckFootHalfLength = 39.75f - 8.f, kDeckFootHalfWidth = 10.25f;
@@ -76,6 +93,10 @@ struct FeetProbe {
     bool on[2] = {false, false};
     float k[2] = {1.f, 1.f};
     float heelX[2] = {}, heelGap[2] = {}, ballX[2] = {}, ballGap[2] = {}, tipX[2] = {}, tipY[2] = {}, tipGap[2] = {};
+    // 2026-12-08: the GAME's leg as it came in, before the reference offsets were put back (Player::PostApply): how far
+    // the ankle sat off the shin bone's axis (deg) and from its reference length (cm, + = stretched); the knee the same
+    // against the thigh bone
+    float shinOff[2] = {}, shinLen[2] = {}, thighOff[2] = {}, thighLen[2] = {};
 };
 // the sideways tilt of a snapped sole. Kept (the player and the editor, 2026-12-05, owner: "keep the foot's orientation
 // the clip gives; the deck surface describes the measured deck, it does not lay the shoe flat"): the pose's own tilt
@@ -97,6 +118,9 @@ constexpr float kTipSoleRise = 0.81f;
 // game's shoe may not be body.glb's. The flat foot does not use it.
 constexpr float kTipHeelUpDrop = 0.5f, kTipDropFullLift = 7.f;
 inline float TipHeelUpDrop(float lift) { return lift <= 0.f ? 0.f : lift >= kTipDropFullLift ? kTipHeelUpDrop : kTipHeelUpDrop * lift / kTipDropFullLift; }
+// 2026-12-08: the gap of foot s's sole over the deck (SeatWeight: 1 seated .. 0 free)
+float SoleGapOverDeck(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b);
+float SeatWeight(float gap);
 bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, const BoardPose* board = nullptr,
                     FeetProbe* probe = nullptr, SoleTilt tilt = SoleTilt::Kept);
 // the same changes written for the other body side (a mirrored clip): measured on this pose, through the hip plane

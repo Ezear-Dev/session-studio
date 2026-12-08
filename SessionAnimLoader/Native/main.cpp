@@ -875,18 +875,28 @@ int nSetState(const Lua& lua) {
         // 2026-12-05 (owner: on BS Crooked the right tip went through the deck, on some grinds only): 0.6 s into each
         // named grind, where our feet ended on the deck (x along it, + nose; y across; gap over the deck model's top;
         // k = share of the slide kept). Written once per grind.
-        if (!g_feetLogged && !g_grindName.empty() && now - g_grindAt > 0.6 && g_player) {
+        // 2026-12-08: also 0.6 s into each manual / nose manual, with the game's own leg before our reference offsets
+        static bool s_prevMan = false;
+        const bool man = v[0] != 0 || v[1] != 0;
+        if (man && !s_prevMan) { g_grindAt = now; g_feetLogged = false; InterlockedExchange(&g_feetReq, 0); InterlockedExchange(&g_feetReady, 0); }
+        s_prevMan = man;
+        if (!g_feetLogged && (!g_grindName.empty() || man) && now - g_grindAt > 0.6 && g_player) {
             if (!g_feetReq) InterlockedExchange(&g_feetReq, 1);
             else if (g_feetReady) {
                 g_feetLogged = true;
                 const FeetProbe p = g_feetBuf;
+                const char* what = man ? (v[1] != 0 ? "nose manual" : "manual") : g_grindName.c_str();
                 InterlockedExchange(&g_feetReq, 0);
                 InterlockedExchange(&g_feetReady, 0);
                 for (int s = 0; s < 2; s++)
                     if (p.on[s])
                         Log("feet: %s %s: heel x %+.1f gap %+.1f, ball x %+.1f gap %+.1f, tip x %+.1f y %+.1f gap %+.1f, slide kept %.2f",
-                            g_grindName.c_str(), s == 0 ? "L" : "R", p.heelX[s], p.heelGap[s], p.ballX[s], p.ballGap[s], p.tipX[s],
+                            what, s == 0 ? "L" : "R", p.heelX[s], p.heelGap[s], p.ballX[s], p.ballGap[s], p.tipX[s],
                             p.tipY[s], p.tipGap[s], p.k[s]);
+                for (int s = 0; s < 2; s++)
+                    if (p.on[s])
+                        Log("feet: %s %s: game leg in: shin off its axis %.1f deg, %+.1f cm; thigh %.1f deg, %+.1f cm (set back to the reference)",
+                            what, s == 0 ? "L" : "R", p.shinOff[s], p.shinLen[s], p.thighOff[s], p.thighLen[s]);
             }
         }
         if (onBoard && !s_prevBoard) s_boardAt = now;   // stepping back on the board raises IsLanding too: not a landing

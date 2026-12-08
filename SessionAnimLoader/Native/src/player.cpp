@@ -510,7 +510,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
         const float fw = L.trick ? lw : lw * legMul;   // 2026-12-08: a stand-in's board feet go back with its legs
         if (L.feet.Any() && rig_.Ok() && fw > 0.f) {   // a mirrored clip: its left leg is our right one (measured on this pose)
             const BoardFeet f = L.mirrored ? MirrorBoardFeet(cs, rig_, L.feet) : L.feet;
-            if (fw > snapW) { snapW = fw; feet.snap = f.snap; }   // the strongest layer says whether the feet snap
+            if (fw > snapW) { snapW = fw; feet.snap = f.snap; feet.autoSeat = f.autoSeat; }   // the strongest layer says whether the feet snap
             feetW += fw;
             for (int s = 0; s < 2; s++) {
                 feet.placed[s] = feet.placed[s] || f.placed[s];
@@ -520,6 +520,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
                 feet.slide[s][0] += f.slide[s][0] * fw;
                 feet.slide[s][1] += f.slide[s][1] * fw;
                 feet.roll[s] += f.roll[s] * fw;
+                feet.rise[s] += f.rise[s] * fw;
                 onW[s] += f.on[s] * fw;
             }
             anyKnee = true;
@@ -931,12 +932,85 @@ int Player::PostApply(FTr* cs, int n) {
         const float w = postFeetW_;
         FTr* game = postGame_;
         if (w < 0.999f) std::memcpy(game, cs, sizeof(FTr) * n_);
-        if (ApplyBoardFeet(cs, n_, rig_, postFeet_, postBoardOk_ && postFeet_.snap ? &postBoard_ : nullptr, &probe_)) {
+        RefOffsetsForFeet(cs);
+        if (ApplyBoardFeet(cs, n_, rig_, postFeet_, postBoardOk_ && (postFeet_.snap || postFeet_.autoSeat) ? &postBoard_ : nullptr, &probe_)) {
             count += 4;
             if (w < 0.999f) BlendLegsToward(cs, game, w);
         }
     }
     return count;
+}
+
+// 2026-12-08 (owner: the shin / ankle deformed in game on every clip with feet on the board, never on flip tricks).
+// Measured in game the same night: the game's own leg comes in with its ankle 9 to 14 deg off the shin bone's axis in
+// manuals (5-6 on BS Smith, 0-3 on BS Crooked; the thigh always on its axis). The shin's skin follows the shin bone, the
+// shoe the ankle: the shin looked bent into the back of the shoe. Legs our leg keys write get the skeleton's reference
+// offsets (BlendLayers, PostLegs), and the editor builds every pose that way; legs moved only by boardFeet never did.
+// Here each leg with a placed foot keeps the game's FOOT exactly (where it is on the deck, its turn) and its knee is
+// solved again so that the thigh and the shin point at the knee and the ankle at their reference lengths, the knee on
+// its side. 2026-12-08, first try (rebuilt down from the thigh with the rotations kept): it moved the foot 4 to 10 cm
+// before the feet were placed, and older foot problems came back in game (owner). What the game had is measured first
+// (probe_). Without reference positions nothing changes.
+void Player::RefOffsetsForFeet(FTr* cs) {
+    if (!haveRef_ || !rig_.Ok() || (int)rig_.footSide.size() != n_) return;
+    for (int s = 0; s < 2; s++) {
+        if (!postFeet_.Side(s)) continue;
+        auto measure = [&](int c, int p, float& off, float& len) {   // the child against its reference offset
+            float o[3] = {cs[c].px - cs[p].px, cs[c].py - cs[p].py, cs[c].pz - cs[p].pz};
+            QRotVec(QInv(TrQ(cs[p])), o[0], o[1], o[2]);
+            const float* ref = refP_[c];
+            const float lo = Len3(o), lr = Len3(ref);
+            len = lo - lr;
+            const float c0 = lo > 1e-3f && lr > 1e-3f ? (o[0] * ref[0] + o[1] * ref[1] + o[2] * ref[2]) / (lo * lr) : 1.f;
+            off = std::acos(c0 > 1.f ? 1.f : c0 < -1.f ? -1.f : c0) * 57.29578f;
+        };
+        const int ti = rig_.thigh[s], ci = rig_.calf[s], fi = rig_.foot[s];
+        measure(ci, ti, probe_.thighOff[s], probe_.thighLen[s]);
+        measure(fi, ci, probe_.shinOff[s], probe_.shinLen[s]);
+        const Quat qT = TrQ(cs[ti]), qC = TrQ(cs[ci]);
+        const float H[3] = {cs[ti].px, cs[ti].py, cs[ti].pz}, F[3] = {cs[fi].px, cs[fi].py, cs[fi].pz};
+        // where the thigh bone itself puts the knee, and the two reference lengths
+        float K0[3] = {refP_[ci][0] * cs[ti].sx, refP_[ci][1] * cs[ti].sy, refP_[ci][2] * cs[ti].sz};
+        QRotVec(qT, K0[0], K0[1], K0[2]);
+        for (int k = 0; k < 3; k++) K0[k] += H[k];
+        const float L1 = Len3(refP_[ci]), L2 = Len3(refP_[fi]);
+        float v[3] = {F[0] - H[0], F[1] - H[1], F[2] - H[2]};
+        const float d = Len3(v);
+        if (L1 < 1.f || L2 < 1.f || d < 1e-3f) continue;
+        const float u[3] = {v[0] / d, v[1] / d, v[2] / d};
+        const float lo = std::fabs(L1 - L2) + 0.01f, hi = L1 + L2 - 0.01f;
+        const float dc = d < lo ? lo : d > hi ? hi : d;   // a leg the game stretched past its reach: the foot comes in
+        const float a = (L1 * L1 - L2 * L2 + dc * dc) / (2.f * dc);
+        const float hgt = std::sqrt(L1 * L1 - a * a > 0.f ? L1 * L1 - a * a : 0.f);
+        float kp[3] = {cs[ci].px - H[0], cs[ci].py - H[1], cs[ci].pz - H[2]};   // the knee keeps the game's side
+        const float ku = kp[0] * u[0] + kp[1] * u[1] + kp[2] * u[2];
+        for (int k = 0; k < 3; k++) kp[k] -= ku * u[k];
+        float lk = Len3(kp);
+        if (lk < 1e-4f) {   // straight leg: toward the thigh's local +Y
+            kp[0] = 0.f; kp[1] = 1.f; kp[2] = 0.f;
+            QRotVec(qT, kp[0], kp[1], kp[2]);
+            const float k2 = kp[0] * u[0] + kp[1] * u[1] + kp[2] * u[2];
+            for (int k = 0; k < 3; k++) kp[k] -= k2 * u[k];
+            lk = Len3(kp);
+            if (lk < 1e-4f) continue;
+        }
+        float Kn[3], Fn[3];
+        for (int k = 0; k < 3; k++) { Kn[k] = H[k] + u[k] * a + kp[k] / lk * hgt; Fn[k] = H[k] + u[k] * dc; }
+        const float hk0[3] = {K0[0] - H[0], K0[1] - H[1], K0[2] - H[2]}, hk1[3] = {Kn[0] - H[0], Kn[1] - H[1], Kn[2] - H[2]};
+        const Quat qa = Arc(hk0, hk1);
+        const Quat qT2 = QNorm(QMul(qa, qT));
+        const Quat qC1 = QNorm(QMul(qa, qC));   // the shin carried with the thigh, then pointed at the ankle
+        float c1[3] = {refP_[fi][0], refP_[fi][1], refP_[fi][2]};
+        QRotVec(qC1, c1[0], c1[1], c1[2]);
+        const float kf1[3] = {Fn[0] - Kn[0], Fn[1] - Kn[1], Fn[2] - Kn[2]};
+        const Quat qC2 = QNorm(QMul(Arc(c1, kf1), qC1));
+        cs[ti].qx = qT2.x; cs[ti].qy = qT2.y; cs[ti].qz = qT2.z; cs[ti].qw = qT2.w;
+        cs[ci].qx = qC2.x; cs[ci].qy = qC2.y; cs[ci].qz = qC2.z; cs[ci].qw = qC2.w;
+        cs[ci].px = Kn[0]; cs[ci].py = Kn[1]; cs[ci].pz = Kn[2];
+        const float sh[3] = {Fn[0] - F[0], Fn[1] - F[1], Fn[2] - F[2]};   // only when the game stretched it out of reach
+        if (Len3(sh) > 1e-4f)
+            for (int i = 0; i < n_; i++) if (rig_.footSide[i] == s) { cs[i].px += sh[0]; cs[i].py += sh[1]; cs[i].pz += sh[2]; }
+    }
 }
 
 int Player::PostLegs(FTr* cs) {

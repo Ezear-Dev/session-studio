@@ -231,7 +231,12 @@ private:
 
     int sel_ = -1;
     bool pelvisTurn_ = false;   // the pelvis picked: rings (turn) instead of arrows (move)
-    int rollLock_ = 0;   // grind foot rings: 1 = this gesture turns, 2 = it rolls, 0 = not yet known
+    int rollLock_ = 0;   // grind foot rings: 1 = this gesture turns, 2 = it rolls, 3 = heel / toes, 0 = not yet known
+    // 2026-12-08 (owner: the green ring shook, the foot jumped): the foot rings, held where they were when the gesture
+    // began (a heel lift moves the ankle, and ImGuizmo measures its angle from the ring's centre: it fed itself)
+    bool ringPinned_ = false;
+    Quat ringPinQ_ = QIdent;
+    float ringPinPos_[3] = {}, ringPinTax_[3] = {}, ringPinRax_[3] = {};
     OrbitCamera cam_;
     bool showFloor_ = false;           // redesign step 3 (user 2026-11-27): the floor at the game's height 0, View > Floor (ui.floor)
     float stageAspect_ = 16.f / 9.f;   // of the last frame (Reset frames the skater for it)

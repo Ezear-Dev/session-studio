@@ -30,10 +30,11 @@ bool Setup(EditorDoc& d, bool snap, float deckZ = 7.f, Quat deckQ = QIdent) {
         r.board.push_back(bp);
     }
     std::string err;
-    FigureVariant v; v.state = ST_Grind; v.trick = "BS_Smith";
+    FigureVariant v; v.state = snap ? ST_Grind : ST_Trick; v.trick = "BS_Smith";   // 2026-12-08: free feet are a trick's now
     if (!d.LoadSkeleton(SkeletonToJson(s), err) || !d.LoadFigure(FigureToJson(r), v, err)) { std::puts(err.c_str()); return false; }
     d.NewClip(v);
     d.clip().boardFeet.snap = snap;
+    if (!snap) SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
     return true;
 }
 } // namespace

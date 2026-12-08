@@ -39,6 +39,7 @@ void EditorDoc::StoreFeet(int side, float t, const BoardFeet& f, bool startFree)
         c.knee[side] = f.knee[side]; c.turn[side] = f.turn[side]; c.lift[side] = f.lift[side];
         c.slide[side][0] = f.slide[side][0]; c.slide[side][1] = f.slide[side][1];
         c.roll[side] = f.roll[side];
+        c.rise[side] = f.rise[side];
         c.placed[side] = f.placed[side] && f.on[side] >= 0.5f;
         return;
     }
@@ -52,7 +53,7 @@ void EditorDoc::StoreFeet(int side, float t, const BoardFeet& f, bool startFree)
         };
         one(clip_.feetA[side], v.knee[side], v.slide[side][0], v.slide[side][1]);
         one(clip_.feetB[side], v.turn[side], v.lift[side], v.roll[side]);
-        one(clip_.feetC[side], v.on[side] >= 0.5f ? 1.f : 0.f, 0.f, 0.f, false);
+        one(clip_.feetC[side], v.on[side] >= 0.5f ? 1.f : 0.f, v.rise[side], 0.f, false);
     };
     // the first key in the middle: the start keeps what it had (as for the bones)
     if (clip_.feetA[side].empty() && autoStartKey && t > kKeyEps) {
@@ -61,7 +62,7 @@ void EditorDoc::StoreFeet(int side, float t, const BoardFeet& f, bool startFree)
         put(0.f, start);
     }
     put(t, f);
-    c.knee[side] = c.turn[side] = c.lift[side] = c.roll[side] = c.slide[side][0] = c.slide[side][1] = 0.f;   // the keys replace them
+    c.knee[side] = c.turn[side] = c.lift[side] = c.roll[side] = c.rise[side] = c.slide[side][0] = c.slide[side][1] = 0.f;   // the keys replace them
     c.placed[side] = false;
 }
 
@@ -1025,6 +1026,7 @@ bool EditorDoc::BakeLeg(int s, float at, float tau, std::vector<std::pair<int, K
 // ------------------------------------------------------------------ step 3b: attached / free
 bool EditorDoc::FreeSide(int side, float t) const {
     if (side < 0 || side > 1 || !FeetOnBoardKind(clip_.states) || !rig_.Ok()) return false;
+    if (FeetFollowGame(clip_.states)) return false;   // 2026-12-08: never free (moved from the game's foot only)
     if (!clip_.boardFeet.snap) return true;
     const BoardFeet f = FeetAt(t);
     bool legKeys = false;
@@ -1147,12 +1149,18 @@ bool EditorDoc::BoardFootRollAxis(int side, float t, float axis[3]) const {
 void EditorDoc::BoardFootRollBy(int side, float deg, float t) {
     if (!BoardFeetOn() || side < 0 || side > 1 || !std::isfinite(deg)) return;
     BoardFeet w = FeetAt(t);
-    w.roll[side] = std::clamp(w.roll[side] + deg, -kFootRollMax, kFootRollMax);
+    const float rollMax = FeetRiseMode() ? kFootRollFreeMax : kFootRollMax;   // 2026-12-08: not seated, further
+    w.roll[side] = std::clamp(w.roll[side] + deg, -rollMax, rollMax);
     StoreFeet(side, t, w);
 }
 
 bool EditorDoc::SetFeetSnap(bool on, float t) {
     if (!FeetOnBoardKind(clip_.states) || on == clip_.boardFeet.snap || BoneCount() == 0) return true;
+    if (FeetFollowGame(clip_.states)) {   // 2026-12-08 (owner): only the seating on the deck changes, nothing is baked
+        Checkpoint("feet snap the board");
+        clip_.boardFeet.snap = on;
+        return true;
+    }
     bool exact = true;
     Checkpoint("feet snap the board");
     // on: the pose stays (the leg keys keep playing). 2026-12-07 (owner, Manual_RGS_regular_6: ticked again, the front
@@ -1257,7 +1265,10 @@ bool EditorDoc::SetFeetSnap(bool on, float t) {
 // off then on does), and the foot stays attached with every value at zero ("on": true). The heel or toe lift and the
 // roll stay board settings (the snap seats the sole, it would undo them in keys). The pose does not change; the
 // gesture's own undo step covers it (no checkpoint here).
+// 2026-12-08 (owner: never stop the game from holding the feet on the board): turned off, leg keys cut the foot loose
+// from the game's foot. Kept for the record; a large slide may fold the ankle again (to check in game).
 bool EditorDoc::SettleBoardSlide(int side, float t) {
+    if (FeetFollowGame(clip_.states)) return false;
     if (side < 0 || side > 1 || !BoardFeetOn() || !IsHold() || !rig_.Ok() || !(clip_.states & (ST_Manual | ST_NoseManual))) return false;
     if (!clip_.feetA[side].empty() || FreeSide(side, t)) return false;
     BoardFeet& b = clip_.boardFeet;
@@ -1305,5 +1316,257 @@ bool EditorDoc::SettleBoardSlide(int side, float t) {
     if (std::sqrt(dx * dx + dy * dy + dz * dz) > 1.f) { b = keep; clip_.tracks = keepTracks; return false; }
     b.lift[side] = lift;
     b.roll[side] = roll;
+    return true;
+}
+
+// 2026-12-08 (owner: never stop the game from holding the feet on the board; with the snap off the foot may stand off it)
+bool EditorDoc::BoardFootRiseTo(int side, const float target[3], float t) {
+    if (!FeetRiseMode() || side < 0 || side > 1) return false;
+    BoardFeet w = FeetAt(t);
+    const int ft = rig_.foot[side];
+    auto ankle = [&](float rise, float out[3]) {
+        BoardFeet f = w;
+        f.rise[side] = rise;
+        std::vector<FTr> p;
+        feetOverride_ = &f;
+        ComponentPose(t, p, false);
+        feetOverride_ = nullptr;
+        out[0] = p[ft].px; out[1] = p[ft].py; out[2] = p[ft].pz;
+        return p;
+    };
+    // 2026-12-08: with the automatic seating the ankle does not follow the rise while the sole is near the deck (it
+    // stays seated, then comes off): the rise whose ankle reaches the target's height along the game's sole normal,
+    // found by halving (that height never goes down as the rise grows)
+    float A0[3], dir[3];
+    {
+        BoardFeet f = w;
+        f.rise[side] = 0.f;
+        f.slide[side][0] = f.slide[side][1] = 0.f;
+        std::vector<FTr> p;
+        feetOverride_ = &f;
+        ComponentPose(t, p, false);
+        feetOverride_ = nullptr;
+        // the deck's up (the way the mod raises a foot near the deck), else the sole's normal
+        BoardPose deck;
+        FootLiftUp(p.data(), rig_, side, DeckFor(t, deck) ? &deck : nullptr, dir);
+    }
+    ankle(0.f, A0);
+    auto height = [&](float rise) { float a[3]; ankle(rise, a); return (a[0] - A0[0]) * dir[0] + (a[1] - A0[1]) * dir[1] + (a[2] - A0[2]) * dir[2]; };
+    const float want = (target[0] - A0[0]) * dir[0] + (target[1] - A0[1]) * dir[1] + (target[2] - A0[2]) * dir[2];
+    float lo = kFootRiseMin, hi = kFootRiseMax;
+    if (want >= height(hi)) lo = hi;
+    else if (want <= height(lo)) hi = lo;
+    else for (int i = 0; i < 18; i++) { const float m = 0.5f * (lo + hi); (height(m) < want ? lo : hi) = m; }
+    w.rise[side] = Tenth(0.5f * (lo + hi));
+    StoreFeet(side, t, w);
+    return true;
+}
+
+void EditorDoc::BoardFootLiftBy(int side, float deg, float t) {
+    if (!BoardFeetOn() || side < 0 || side > 1 || !std::isfinite(deg)) return;
+    BoardFeet w = FeetAt(t);
+    w.lift[side] = std::clamp(w.lift[side] + deg, -kTipLiftMax, kHeelLiftMax);
+    StoreFeet(side, t, w);
+}
+
+bool EditorDoc::OldLegKeys() const {
+    if (!FeetFollowGame(clip_.states) || !rig_.Ok()) return false;
+    for (const Track& tr : clip_.tracks) if (IsLegBone(tr.bone) && LegSide(tr.index) >= 0 && !tr.keys.empty()) return true;
+    return false;
+}
+
+bool EditorDoc::ConvertLegKeys(float t, float* worstCm, float* worstDeg) {
+    if (worstCm) *worstCm = 0.f;
+    if (worstDeg) *worstDeg = 0.f;
+    if (!OldLegKeys() || BoneCount() == 0) return false;
+    bool side[2] = {false, false};
+    std::vector<float> times;
+    for (const Track& tr : clip_.tracks) {
+        const int s = IsLegBone(tr.bone) ? LegSide(tr.index) : -1;
+        if (s < 0 || tr.keys.empty()) continue;
+        side[s] = true;
+        for (const Key& k : tr.keys) times.push_back(k.t);
+    }
+    for (int s = 0; s < 2; s++) if (side[s]) for (const PosKey& k : clip_.feetA[s]) times.push_back(k.t);
+    if (!std::isfinite(t)) t = 0.f;
+    t = std::clamp(t, 0.f, clip_.duration);
+    if (IsHold()) times = {t};   // one pose: as seen where the user is
+    else {
+        times.push_back(0.f);
+        std::sort(times.begin(), times.end());
+        times.erase(std::unique(times.begin(), times.end(), [](float a, float b) { return std::fabs(a - b) < kKeyEps; }), times.end());
+    }
+    Checkpoint("leg keys to foot moves");
+    for (auto it = pending_.begin(); it != pending_.end();) it = IsLegBone(skel_.names[it->first]) ? pending_.erase(it) : std::next(it);
+    // what is seen now, per instant and side: ankle, foot orientation, knee
+    struct Want { float ankle[3], knee[3]; Quat foot; };
+    std::vector<Want> want[2];
+    for (float at : times) {
+        std::vector<FTr> cs;
+        ComponentPose(at, cs, false);
+        for (int s = 0; s < 2; s++) {
+            const FTr &F = cs[rig_.foot[s]], &K = cs[rig_.calf[s]];
+            want[s].push_back(Want{{F.px, F.py, F.pz}, {K.px, K.py, K.pz}, TrQ(F)});
+        }
+    }
+    // those sides start again from the game's leg
+    clip_.tracks.erase(std::remove_if(clip_.tracks.begin(), clip_.tracks.end(), [&](const Track& tr) {
+        const int s = IsLegBone(tr.bone) ? LegSide(tr.index) : -1;
+        return s >= 0 && side[s];
+    }), clip_.tracks.end());
+    BoardFeet& b = clip_.boardFeet;
+    for (int s = 0; s < 2; s++) {
+        if (!side[s]) continue;
+        b.knee[s] = b.turn[s] = b.lift[s] = b.roll[s] = b.rise[s] = b.slide[s][0] = b.slide[s][1] = 0.f;
+        b.placed[s] = false;
+        b.on[s] = 1.f;
+        clip_.feetA[s].clear(); clip_.feetB[s].clear(); clip_.feetC[s].clear();
+    }
+    // the ankle onto the target by its slide (and rise, snap off), measured: a few Gauss-Newton steps on the pose itself
+    // (the heel / toe lift pivots the shoe and moves the ankle, the leg may stop at its reach)
+    auto fitAnkle = [&](int s, const float target[3], float at) {
+        const int ft = rig_.foot[s];
+        const int nv = FeetRiseMode() ? 3 : 2;
+        auto ankle = [&](const BoardFeet& f, float out[3]) {
+            std::vector<FTr> p;
+            feetOverride_ = &f;
+            ComponentPose(at, p, false);
+            feetOverride_ = nullptr;
+            out[0] = p[ft].px; out[1] = p[ft].py; out[2] = p[ft].pz;
+        };
+        auto param = [&](BoardFeet& f, int k) -> float& { return k < 2 ? f.slide[s][k] : f.rise[s]; };
+        for (int it = 0; it < 8; it++) {
+            BoardFeet w = FeetAt(at);
+            float A[3], e[3];
+            ankle(w, A);
+            for (int k = 0; k < 3; k++) e[k] = target[k] - A[k];
+            if (e[0] * e[0] + e[1] * e[1] + e[2] * e[2] < 0.03f * 0.03f) break;
+            float J[3][3] = {};   // column k: the ankle's move for 1 cm of value k
+            for (int k = 0; k < nv; k++) {
+                BoardFeet p = w;
+                param(p, k) += 1.f;
+                float B[3];
+                ankle(p, B);
+                for (int c = 0; c < 3; c++) J[c][k] = B[c] - A[c];
+            }
+            float M[3][3] = {}, r[3] = {};   // normal equations, a little damped
+            for (int i = 0; i < nv; i++) {
+                for (int j = 0; j < nv; j++) for (int c = 0; c < 3; c++) M[i][j] += J[c][i] * J[c][j];
+                M[i][i] += 1e-3f;
+                for (int c = 0; c < 3; c++) r[i] += J[c][i] * e[c];
+            }
+            float x[3] = {0.f, 0.f, 0.f};
+            for (int i = 0; i < nv; i++) {   // Gauss elimination (nv <= 3, M symmetric positive)
+                for (int j = i + 1; j < nv; j++) {
+                    const float m = M[j][i] / M[i][i];
+                    for (int k = i; k < nv; k++) M[j][k] -= m * M[i][k];
+                    r[j] -= m * r[i];
+                }
+            }
+            for (int i = nv - 1; i >= 0; i--) {
+                float v = r[i];
+                for (int k = i + 1; k < nv; k++) v -= M[i][k] * x[k];
+                x[i] = v / M[i][i];
+            }
+            for (int k = 0; k < nv; k++) {
+                float& v = param(w, k);
+                v = k < 2 ? std::clamp(v + x[k], -kFootSlideMax, kFootSlideMax) : std::clamp(v + x[k], kFootRiseMin, kFootRiseMax);
+                v = Tenth(v);
+            }
+            StoreFeet(s, at, w);
+        }
+    };
+    // the foot's orientation by its turn, heel / toe lift and roll, measured the same way (rotation vector of the miss)
+    auto fitTurn = [&](int s, Quat want, float at) {
+        const int ft = rig_.foot[s];
+        auto footQ = [&](const BoardFeet& f) {
+            std::vector<FTr> p;
+            feetOverride_ = &f;
+            ComponentPose(at, p, false);
+            feetOverride_ = nullptr;
+            return TrQ(p[ft]);
+        };
+        auto miss = [&](Quat q, float e[3]) {   // the turn from q to want, as a rotation vector (degrees)
+            Quat d = QNorm(QMul(want, QInv(q)));
+            if (d.w < 0.f) d = Quat{-d.x, -d.y, -d.z, -d.w};
+            const float sn = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+            const float k = sn > 1e-6f ? 2.f * std::atan2(sn, d.w) * 57.29578f / sn : 0.f;
+            e[0] = d.x * k; e[1] = d.y * k; e[2] = d.z * k;
+        };
+        auto param = [&](BoardFeet& f, int k) -> float& { return k == 0 ? f.turn[s] : k == 1 ? f.lift[s] : f.roll[s]; };
+        const float rollMax = FeetRiseMode() ? kFootRollFreeMax : kFootRollMax;
+        const float lo[3] = {-kFootTurnMax, -kTipLiftMax, -rollMax}, hi[3] = {kFootTurnMax, kHeelLiftMax, rollMax};
+        for (int it = 0; it < 8; it++) {
+            BoardFeet w = FeetAt(at);
+            float e[3];
+            const Quat q0 = footQ(w);
+            miss(q0, e);
+            if (e[0] * e[0] + e[1] * e[1] + e[2] * e[2] < 0.25f) break;
+            float J[3][3] = {};
+            for (int k = 0; k < 3; k++) {
+                BoardFeet p = w;
+                param(p, k) += 1.f;
+                float a[3], b[3];
+                miss(q0, a);
+                miss(footQ(p), b);
+                for (int c = 0; c < 3; c++) J[c][k] = a[c] - b[c];   // how much nearer 1 degree of value k brings it
+            }
+            float M[3][3] = {}, r[3] = {}, x[3] = {};
+            for (int i = 0; i < 3; i++) {
+                for (int j = 0; j < 3; j++) for (int c = 0; c < 3; c++) M[i][j] += J[c][i] * J[c][j];
+                M[i][i] += 1e-2f;
+                for (int c = 0; c < 3; c++) r[i] += J[c][i] * e[c];
+            }
+            for (int i = 0; i < 3; i++) for (int j = i + 1; j < 3; j++) {
+                const float m = M[j][i] / M[i][i];
+                for (int k = i; k < 3; k++) M[j][k] -= m * M[i][k];
+                r[j] -= m * r[i];
+            }
+            for (int i = 2; i >= 0; i--) {
+                float v = r[i];
+                for (int k = i + 1; k < 3; k++) v -= M[i][k] * x[k];
+                x[i] = v / M[i][i];
+            }
+            for (int k = 0; k < 3; k++) {
+                float& v = param(w, k);
+                v = std::round(std::clamp(v + std::clamp(x[k], -30.f, 30.f), lo[k], hi[k]));
+            }
+            StoreFeet(s, at, w);
+        }
+    };
+    float turned = 0.f;   // the largest foot orientation miss, degrees
+    auto fit = [&]() {
+        float worst = 0.f;
+        turned = 0.f;
+        for (size_t i = 0; i < times.size(); i++) {
+            const float at = times[i];
+            for (int s = 0; s < 2; s++) {
+                if (!side[s]) continue;
+                const Want& w = want[s][i];
+                BoardFeet f = FeetAt(at);
+                f.placed[s] = true;   // attached even if every value comes out zero
+                StoreFeet(s, at, f);
+                BoardFootTurnTo(s, w.foot, at);   // a first guess (turn and lift)
+                for (int pass = 0; pass < 3; pass++) {   // orientation, then the ankle, then the knee: again
+                    fitTurn(s, w.foot, at);
+                    fitAnkle(s, w.ankle, at);
+                    BoardKneeToward(s, w.knee, at);
+                }
+                fitTurn(s, w.foot, at);
+                fitAnkle(s, w.ankle, at);
+                std::vector<FTr> got;
+                ComponentPose(at, got, false);
+                const FTr& F = got[rig_.foot[s]];
+                const float dx = F.px - w.ankle[0], dy = F.py - w.ankle[1], dz = F.pz - w.ankle[2];
+                worst = std::max(worst, std::sqrt(dx * dx + dy * dy + dz * dz));
+                const float c = std::fabs(QDot(TrQ(F), w.foot));
+                turned = std::max(turned, 2.f * std::acos(std::min(1.f, c)) * 57.29578f);
+            }
+        }
+        return worst;
+    };
+    const float worst = fit();   // 2026-12-08: each foot is seated by itself (a foot the keys held off the deck stays off)
+    if (worstCm) *worstCm = worst;
+    if (worstDeg) *worstDeg = turned;
     return true;
 }

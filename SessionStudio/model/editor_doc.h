@@ -87,12 +87,20 @@ public:
     // trick's recorded ground tail). Legs are editable in trick and landing clips.
     bool IsLandingClip() const { return (clip_.states & ST_Landing) != 0 && !IsTrickClip(); }
     // 2026-12-05: a grind clip with "Feet snap the board" off: its legs are posed like any other bone
-    bool FreeFeet() const { return FeetOnBoardKind(clip_.states) && !clip_.boardFeet.snap; }   // 2026-12-07: every clip kind on the board, not only grinds
+    // 2026-12-08 (owner): only tricks and landings; in the other kinds on the board (FeetFollowGame) a foot is never posed
+    // by leg keys, the snap off keeps the board handles (moves from the game's foot, not seated on the deck)
+    bool FreeFeet() const { return FeetOnBoardKind(clip_.states) && !clip_.boardFeet.snap && !FeetFollowGame(clip_.states); }
     // 2026-12-07: a trick or a landing has its snap off by default (legs posed freely, as before); with it on, the board handles
     bool LegsEditable() const { return FreeFeet(); }
-    // 2026-12-07: leg keys alone make a foot free (and a foot may come off the board) in grinds, tricks and landings, where
-    // they always did; in the other kinds (manual, riding...) leg tracks of older clips stay locked, and a foot stops at its limit
-    bool LegKeysFree() const { return (clip_.states & (ST_Grind | ST_Trick | ST_Landing)) != 0; }
+    // leg keys alone make a foot free (and a foot may come off the board) in tricks and landings, where they always did;
+    // 2026-12-08: no longer in grinds (owner: never stop the game from holding the feet on the board): a foot stops at its limit
+    bool LegKeysFree() const { return (clip_.states & (ST_Trick | ST_Landing)) != 0; }
+    // 2026-12-08: a clip of those kinds whose legs are still posed by leg keys (made before): its feet do not follow the board
+    bool OldLegKeys() const;
+    // its leg keys become moves from the game's foot (boardFeet) giving the same pose, at their key times (a held pose: at
+    // t). One undo step. worstCm: the largest ankle miss; worstDeg: the largest turn of a foot from the keyed one (turn, lift
+    // and roll have limits). false if there was nothing to convert
+    bool ConvertLegKeys(float t, float* worstCm = nullptr, float* worstDeg = nullptr);
     bool DeckFor(float t, BoardPose& out) const;   // the deck the feet snap to at t (snap on): the recorded one; upright rule out of a grind
     // 2026-12-05 (step 3b), grind clips with the snap on: a foot is ATTACHED to the deck (board handles) or FREE (posed
     // like any bone). Free: it has leg keys and no board settings at that time. Brought near the deck it attaches;
@@ -233,10 +241,15 @@ public:
     // v0.32 "feet on the board" (grind clips): the handles set the clip's boardFeet, never leg keys. LegSide: 0 / 1 for
     // a thigh, calf, foot or toe of that side, else -1. Each Board* call measures on the pose without that change and
     // writes the clip value (the caller takes the undo checkpoint); false if nothing could be measured.
-    bool BoardFeetOn() const { return FeetOnBoardKind(clip_.states) && clip_.boardFeet.snap && rig_.Ok(); }
-    // Turns "Feet snap the board" off (the feet stay where they are seen: boardFeet become leg keys) or on (the leg
-    // keys are removed: the game's feet). One undo step. t: the instant shown. false: a foot could not stay exactly (with
-    // the pelvis moved, leg keys reach from the hip before the move)
+    // 2026-12-08: also with the snap off in the kinds whose feet follow the game (FeetFollowGame)
+    bool BoardFeetOn() const { return FeetOnBoardKind(clip_.states) && (clip_.boardFeet.snap || FeetFollowGame(clip_.states)) && rig_.Ok(); }
+    // the board handles move the feet from the game's foot without seating them on the deck: the foot may rise off it
+    // 2026-12-08: in the kinds whose feet follow the game each foot is seated by itself (automatic), so always
+    bool FeetRiseMode() const { return BoardFeetOn() && FeetFollowGame(clip_.states); }
+    // Turns "Feet snap the board" on or off. One undo step. t: the instant shown.
+    // FeetFollowGame kinds (2026-12-08): only the seating on the deck changes, the moves stay moves from the game's foot.
+    // Tricks and landings: off, the feet stay where they are seen (boardFeet become leg keys); on, the leg keys are
+    // removed. false: a foot could not stay exactly (with the pelvis moved, leg keys reach from the hip before the move)
     bool SetFeetSnap(bool on, float t);
     int LegSide(int bone) const;
     // the settings at t (keys when the clip has them, see Clip::feetA). Held clips keep one value; else the handles key it
@@ -260,6 +273,10 @@ public:
     bool BoardFootTurnAxis(int side, float t, float axis[3]) const;   // on the pose shown
     void BoardFootTurnBy(int side, float deg, float t = 0.f);
     bool BoardFootLiftTo(int side, const float target[3], float t);
+    // 2026-12-08, FeetRiseMode: the whole foot up or down along its sole's normal (BoardFeet::rise), toward the target's
+    // height; and the heel / toes by a step (a ring then, the vertical arrow being the rise)
+    bool BoardFootRiseTo(int side, const float target[3], float t);
+    void BoardFootLiftBy(int side, float deg, float t = 0.f);
 
     // per-bone timeline: one row per animated bone, hands + fingers grouped
     struct KeyRow { std::string label; std::vector<int> bones; int primary; };
@@ -430,7 +447,7 @@ private:
     void SetClipForFigure();   // rules shared by LoadFigure and ClearFigure
     void ApplyFigureDefaults(Clip& c, const FigureVariant& v) const;   // trigger, mode, loop, duration, fades of the move
     // (a grind's leg keys are the user's whether the snap is on or off: shown, moved and deleted either way)
-    bool EditableName(const std::string& n) const { return IsEditableBone(n) || (IsLegBone(n) && (LegsEditable() || (clip_.states & ST_Grind) != 0)); }   // leg tracks of other kinds stay locked unless the snap is off
+    bool EditableName(const std::string& n) const { return IsEditableBone(n) || (IsLegBone(n) && (LegsEditable() || (clip_.states & (ST_Grind | ST_Trick | ST_Landing)) != 0)); }   // leg tracks of other kinds stay locked unless the snap is off (2026-12-08: a trick's or landing's free feet too)
     // the position-like key lists that belong to bone (-1 = all): pelvis offset, board feet of its leg
     std::vector<std::vector<PosKey>*> PosLists(int bone);
     std::vector<const std::vector<PosKey>*> PosLists(int bone) const;
