@@ -1354,9 +1354,13 @@ bool EditorDoc::BoardFootRiseTo(int side, const float target[3], float t) {
     auto height = [&](float rise) { float a[3]; ankle(rise, a); return (a[0] - A0[0]) * dir[0] + (a[1] - A0[1]) * dir[1] + (a[2] - A0[2]) * dir[2]; };
     const float want = (target[0] - A0[0]) * dir[0] + (target[1] - A0[1]) * dir[1] + (target[2] - A0[2]) * dir[2];
     float lo = kFootRiseMin, hi = kFootRiseMax;
+    const float hLo = height(lo);
     if (want >= height(hi)) lo = hi;
-    else if (want <= height(lo)) hi = lo;
-    else for (int i = 0; i < 18; i++) { const float m = 0.5f * (lo + hi); (height(m) < want ? lo : hi) = m; }
+    else if (want <= hLo) {   // 2026-12-09: stopped by the deck (a seated foot, or one lowered onto it): the highest rise
+        float a = lo, b = hi; //            that still gives that height, not a rise that does nothing
+        for (int i = 0; i < 18; i++) { const float m = 0.5f * (a + b); (height(m) <= hLo + 0.01f ? a : b) = m; }
+        lo = hi = a;
+    } else for (int i = 0; i < 18; i++) { const float m = 0.5f * (lo + hi); (height(m) < want ? lo : hi) = m; }
     w.rise[side] = Tenth(0.5f * (lo + hi));
     StoreFeet(side, t, w);
     return true;

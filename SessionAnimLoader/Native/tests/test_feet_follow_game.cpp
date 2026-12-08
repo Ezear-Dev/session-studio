@@ -633,3 +633,76 @@ TEST(feet_placed_legs_get_the_reference_offsets) {
     // the other foot is not placed: its leg is the game's, untouched
     for (int i = 0; i < n; i++) if (rig.footSide[i] == 1) CHECK_NEAR(Dist(cs[i], game[i]), 0.0, 1e-4);
 }
+
+// 2026-12-09 (review): a foot the game holds off the deck, lowered by the rise, stops on the deck's surface (it went
+// through it, down to the -10 cm limit)
+TEST(feet_auto_seat_rise_down_stops_on_the_deck) {
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const int n = (int)par.size();
+    const std::vector<FTr> base = Bent();
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    CHECK(rig.Ok());
+    BoardPose deck;   // flat, under the left foot
+    const FTr& F = base[rig.foot[0]];
+    deck.p[0] = F.px; deck.p[1] = F.py; deck.p[2] = F.pz - 100.f;
+    const float g0 = SoleGapOverDeck(base.data(), rig, 0, deck);
+    CHECK(g0 > 50.f);   // measured (not "off the deck")
+    deck.p[2] += g0 - 8.f;   // the game's sole 8 cm over the deck: free
+    CHECK_NEAR(SoleGapOverDeck(base.data(), rig, 0, deck), 8.0, 1e-3);
+    for (const float rise : {-3.f, -10.f}) {
+        BoardFeet f;
+        f.autoSeat = true;
+        f.rise[0] = rise;
+        std::vector<FTr> cs = base;
+        CHECK(ApplyBoardFeet(cs.data(), n, rig, f, &deck));
+        const float g = SoleGapOverDeck(cs.data(), rig, 0, deck);
+        std::printf("free foot 8 cm over the deck, rise %.0f cm: sole %.2f cm over the deck\n", rise, g);
+        CHECK_NEAR(g, rise == -3.f ? 5.0 : 0.0, 0.1);   // lowered as asked, never under the deck
+    }
+}
+
+// 2026-12-09 (review): a placed leg's reference offsets come in with the layer's weight (blend-in), not at once
+TEST(feet_reference_offsets_follow_the_blend_in) {
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const auto pos = RefPositions();
+    const int n = (int)par.size();
+    const std::vector<FTr> base = Bent();
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    std::vector<bool> isLeg(n);
+    for (int i = 0; i < n; i++) isLeg[i] = IsLegBone(names[i]);
+    std::vector<FTr> game = base;   // the left ankle pushed 3 cm off its shin
+    {
+        float d[3] = {0.f, 3.f, -2.f};
+        QRotVec(TrQ(base[rig.calf[0]]), d[0], d[1], d[2]);
+        for (int i = 0; i < n; i++) if (rig.footSide[i] == 0) { game[i].px += d[0]; game[i].py += d[1]; game[i].pz += d[2]; }
+    }
+    auto knee = [&](float blendIn, int frames) {   // how far the left knee moved from the game's after that many frames
+        auto pl = std::make_unique<Player>();
+        pl->SetRig(par.data(), n, RefMirror());
+        pl->SetRefPositions(pos);
+        pl->SetLegBones(isLeg);
+        pl->SetPelvisRig(rig);
+        ClipSet set;
+        Clip c;
+        c.file = "g"; c.name = "g"; c.states = ST_Grind; c.duration = 1.f; c.loop = true; c.hold = true; c.blendIn = blendIn; c.mirror = false;
+        c.boardFeet.slide[0][0] = 0.01f;
+        set.clips.push_back(c);
+        set.generation = 1;
+        GameState gs{};
+        gs.grind = true;
+        std::vector<FTr> cs;
+        for (int i = 0; i < frames; i++) {
+            cs = game;
+            pl->Apply(cs.data(), n, &set, gs, 1.f / 60.f);
+            cs = game;
+            pl->PostApply(cs.data(), n);
+        }
+        return Dist(cs[rig.calf[0]], game[rig.calf[0]]);
+    };
+    const float full = knee(0.05f, 60), early = knee(2.f, 3);
+    std::printf("reference offsets: knee moved %.2f cm in full, %.2f cm 3 frames into a 2 s blend-in\n", full, early);
+    CHECK(full > 0.2f);
+    CHECK(early < 0.25f * full);
+}

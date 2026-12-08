@@ -932,11 +932,11 @@ int Player::PostApply(FTr* cs, int n) {
         const float w = postFeetW_;
         FTr* game = postGame_;
         if (w < 0.999f) std::memcpy(game, cs, sizeof(FTr) * n_);
-        RefOffsetsForFeet(cs);
-        if (ApplyBoardFeet(cs, n_, rig_, postFeet_, postBoardOk_ && (postFeet_.snap || postFeet_.autoSeat) ? &postBoard_ : nullptr, &probe_)) {
-            count += 4;
-            if (w < 0.999f) BlendLegsToward(cs, game, w);
-        }
+        const bool ref = RefOffsetsForFeet(cs);
+        const bool placed = ApplyBoardFeet(cs, n_, rig_, postFeet_, postBoardOk_ && (postFeet_.snap || postFeet_.autoSeat) ? &postBoard_ : nullptr, &probe_);
+        if (placed) count += 4;
+        // 2026-12-09 (review): the reference offsets are blended back by the layer's weight too, placed feet or not
+        if ((placed || ref) && w < 0.999f) BlendLegsToward(cs, game, w);
     }
     return count;
 }
@@ -951,8 +951,9 @@ int Player::PostApply(FTr* cs, int n) {
 // its side. 2026-12-08, first try (rebuilt down from the thigh with the rotations kept): it moved the foot 4 to 10 cm
 // before the feet were placed, and older foot problems came back in game (owner). What the game had is measured first
 // (probe_). Without reference positions nothing changes.
-void Player::RefOffsetsForFeet(FTr* cs) {
-    if (!haveRef_ || !rig_.Ok() || (int)rig_.footSide.size() != n_) return;
+bool Player::RefOffsetsForFeet(FTr* cs) {
+    if (!haveRef_ || !rig_.Ok() || (int)rig_.footSide.size() != n_) return false;
+    bool changed = false;
     for (int s = 0; s < 2; s++) {
         if (!postFeet_.Side(s)) continue;
         auto measure = [&](int c, int p, float& off, float& len) {   // the child against its reference offset
@@ -1010,7 +1011,9 @@ void Player::RefOffsetsForFeet(FTr* cs) {
         const float sh[3] = {Fn[0] - F[0], Fn[1] - F[1], Fn[2] - F[2]};   // only when the game stretched it out of reach
         if (Len3(sh) > 1e-4f)
             for (int i = 0; i < n_; i++) if (rig_.footSide[i] == s) { cs[i].px += sh[0]; cs[i].py += sh[1]; cs[i].pz += sh[2]; }
+        changed = true;
     }
+    return changed;
 }
 
 int Player::PostLegs(FTr* cs) {

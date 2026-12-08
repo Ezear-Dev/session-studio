@@ -884,7 +884,9 @@ static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFe
 
 // 2026-12-08 (owner: "Feet snap the board" automatic, each foot on its own, by how near its sole is to the deck): how
 // far the lowest of the shoe's heel, ball and tip is over the deck's surface (cm; far off the deck's outline: kSeatNone)
-float SoleGapOverDeck(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b) {
+// over (optional): true when at least one of those points is over the deck's outline (the gap is then measured)
+static float SoleGapImpl(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b, bool* over) {
+    if (over) *over = false;
     if (r.toe[s] < 0) return kSeatNone;
     const FTr &F = cs[r.foot[s]], &T = cs[r.toe[s]];
     float sN[3];
@@ -907,8 +909,11 @@ float SoleGapOverDeck(const FTr* cs, const PelvisRig& r, int s, const BoardPose&
         if (std::fabs(x) > kDeckFootHalfLength + 8.f + 4.f || std::fabs(y) > kDeckFootHalfWidth + 4.f) continue;   // past the deck
         g = std::fmin(g, Dot3(d, up) - kDeckTopOverFlipper - kSoleOverDeck - DeckKick(x));
     }
-    return g > 1e8f ? kSeatNone : g;
+    if (g > 1e8f) return kSeatNone;
+    if (over) *over = true;
+    return g;
 }
+float SoleGapOverDeck(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b) { return SoleGapImpl(cs, r, s, b, nullptr); }
 
 float SeatWeight(float gap) {
     if (gap <= kSeatFull) return 1.f;
@@ -976,15 +981,20 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
         const float rise = std::isfinite(one.rise[s]) ? std::max(kFootRiseMin, std::min(kFootRiseMax, one.rise[s])) : 0.f;
         // seated or not: the game's own foot (review 2026-12-08: a slid foot measured here dived under the tilted deck,
         // then jumped 13 cm past its end; the slide is now the seated foot's own, carried past the outline)
-        const float gap = SoleGapOverDeck(cs, r, s, *board);
+        bool overDeck = false;
+        const float gap = SoleGapImpl(cs, r, s, *board, &overDeck);
         const float w = SeatWeight(gap);
         // in the air: moved from the game's foot, nothing holds it to the deck, the toes do not bend
+        // 2026-12-09 (review: a foot the game holds off the deck, lowered by the rise, went through the deck): over the
+        // deck, the rise goes down at most to the deck's surface (the gap of the game's sole)
+        BoardFeet airF = one;
+        if (overDeck && rise < 0.f) airF.rise[s] = std::max(rise, -std::max(0.f, gap));
         air.assign(cs, cs + n);
-        done = ApplyBoardFeetImpl(air.data(), n, r, one, nullptr, nullptr, tilt, true, up) || done;
+        done = ApplyBoardFeetImpl(air.data(), n, r, airF, nullptr, nullptr, tilt, true, up) || done;
         if (w > 0.f) {
             seat.assign(cs, cs + n);
             float past[2] = {0.f, 0.f};
-            ApplyBoardFeetImpl(seat.data(), n, r, one, board, probe, tilt, false, up, false, past);
+            done = ApplyBoardFeetImpl(seat.data(), n, r, one, board, probe, tilt, false, up, false, past) || done;   // (the air pass may have had nothing left to do)
             // off the deck (raised, or slid past its outline): the toes straighten, a lift / roll as in the air
             const float straight = 1.f - SeatWeight(std::fmax(rise, past[s]));
             if (straight > 0.f && (one.lift[s] != 0.f || one.roll[s] != 0.f)) {   // raised: its lift and roll as in the air
