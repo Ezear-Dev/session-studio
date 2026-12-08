@@ -490,9 +490,9 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
                                  (gs.walking ? ST_Walking : 0u) | (gs.pushing ? ST_Pushing : 0u) | (gs.running ? ST_Running : 0u) |
                                  (gs.kickflip ? ST_Trick : 0u);
             const bool groundClip = (c.states & ground) && !(c.states & board);
-            const bool standIn = !L.dis && (groundClip ? !(c.states & now)
-                                                       : ((gs.pushing && !(c.states & ST_Pushing)) || (gs.crouch && !(c.states & ST_Crouch)) ||
-                                                          (gs.landing && !(c.states & ST_Landing))));
+            // review 2026-12-08: only ground clips (the riding clip standing in for a push, a crouch or a landing is one);
+            // a grind or manual clip fading out while the skater lands kept its legs before, and keeps them
+            const bool standIn = !L.dis && groundClip && !(c.states & now);
             const float want = standIn ? 0.f : 1.f;
             L.legW = L.legW < 0.f ? want : Toward(L.legW, want, dt > 0.f ? dt / kStandInLegFade : 0.f);
         }
@@ -509,19 +509,18 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
         }
         const float fw = L.trick ? lw : lw * legMul;   // 2026-12-08: a stand-in's board feet go back with its legs
         if (L.feet.Any() && rig_.Ok() && fw > 0.f) {   // a mirrored clip: its left leg is our right one (measured on this pose)
-            const float lw = fw;
             const BoardFeet f = L.mirrored ? MirrorBoardFeet(cs, rig_, L.feet) : L.feet;
-            if (lw > snapW) { snapW = lw; feet.snap = f.snap; }   // the strongest layer says whether the feet snap
-            feetW += lw;
+            if (fw > snapW) { snapW = fw; feet.snap = f.snap; }   // the strongest layer says whether the feet snap
+            feetW += fw;
             for (int s = 0; s < 2; s++) {
                 feet.placed[s] = feet.placed[s] || f.placed[s];
-                feet.knee[s] += f.knee[s] * lw;
-                feet.turn[s] += f.turn[s] * lw;
-                feet.lift[s] += f.lift[s] * lw;
-                feet.slide[s][0] += f.slide[s][0] * lw;
-                feet.slide[s][1] += f.slide[s][1] * lw;
-                feet.roll[s] += f.roll[s] * lw;
-                onW[s] += f.on[s] * lw;
+                feet.knee[s] += f.knee[s] * fw;
+                feet.turn[s] += f.turn[s] * fw;
+                feet.lift[s] += f.lift[s] * fw;
+                feet.slide[s][0] += f.slide[s][0] * fw;
+                feet.slide[s][1] += f.slide[s][1] * fw;
+                feet.roll[s] += f.roll[s] * fw;
+                onW[s] += f.on[s] * fw;
             }
             anyKnee = true;
         }

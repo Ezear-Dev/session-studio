@@ -18,7 +18,7 @@ struct NetLayer {
     float speed = 0.f;      // clip seconds per real second (receiver extrapolates between frames)
     float w = 0.f;          // final layer weight (fade x master), 0..1
     float wSpeed = 0.f;     // weight change per second
-    float legW = 1.f;       // leg multiplier of a trick layer (1 otherwise)
+    float legW = 1.f;       // leg multiplier of a trick layer; since 2026-12-08 also of a ground clip standing in (legs given back; a mod before that reads 1 for non-trick layers)
 };
 
 struct NetFrame {

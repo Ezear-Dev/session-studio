@@ -173,3 +173,92 @@ TEST(low_pelvis_foot_pull_goes_on_with_the_slide) {
         }
     }
 }
+
+// review 2026-12-08: a knee pulled with the foot in place, its target taken all the way round the hip -> ankle line: the
+// knee stays at its limit, it never flips to the other side between two mouse moves (the turn wrapped at 180 deg)
+TEST(knee_taken_round_its_line_never_flips) {
+    EditorDoc d;
+    FigureVariant v; v.state = ST_Grind; v.trick = "BS_Tail";
+    const std::string skel = ReadK(kDirK + "_skeleton.json"), fig = ReadK(kDirK + "_figures/" + FigureKey(v) + ".json");
+    std::string err;
+    if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return;
+    d.NewClip(v);
+    const float t = d.HeldViewTime();
+    d.SetFeetSnap(false, t);
+    d.SetEditTime(t);
+    const int th = BoneK(d, "AMXX_L_Thigh"), ca = BoneK(d, "AMXX_L_Calf"), ft = BoneK(d, "AMXX_L_Foot");
+    std::vector<FTr> cs;
+    d.ComponentPose(t, cs, false);
+    float ax[3] = {cs[ft].px - cs[th].px, cs[ft].py - cs[th].py, cs[ft].pz - cs[th].pz};
+    const float la = std::sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]);
+    for (float& x : ax) x /= la;
+    const float k0[3] = {cs[ca].px - cs[th].px, cs[ca].py - cs[th].py, cs[ca].pz - cs[th].pz};
+    float md0[3], prev[3];
+    CHECK(MidDir(cs, th, ca, ft, md0));
+    for (int k = 0; k < 3; k++) prev[k] = md0[k];
+    float turn = 0.f, jump = 0.f;
+    for (float dir : {1.f, -1.f}) {
+        d.IkBegin(ca, t);
+        for (int i = 1; i <= 36; i++) {   // the knee point turned about the leg's line, 10 deg a step, a full turn
+            const float a = dir * i * 10.f / 57.29578f, c = std::cos(a), s = std::sin(a);
+            const float cr[3] = {ax[1] * k0[2] - ax[2] * k0[1], ax[2] * k0[0] - ax[0] * k0[2], ax[0] * k0[1] - ax[1] * k0[0]};
+            const float dt = ax[0] * k0[0] + ax[1] * k0[1] + ax[2] * k0[2];
+            float p[3];
+            for (int k = 0; k < 3; k++) p[k] = (&cs[th].px)[k] + k0[k] * c + cr[k] * s + ax[k] * dt * (1.f - c);
+            if (!d.IkMoveJoint(ca, p, true, false, t)) continue;
+            std::vector<FTr> now;
+            d.ComponentPose(t, now, false);
+            float md[3];
+            if (!MidDir(now, th, ca, ft, md)) continue;
+            turn = std::fmax(turn, Ang(md0, md));
+            jump = std::fmax(jump, Ang(prev, md));
+            for (int k = 0; k < 3; k++) prev[k] = md[k];
+        }
+        d.IkEnd();
+        d.DiscardPending();
+        for (int k = 0; k < 3; k++) prev[k] = md0[k];
+    }
+    std::printf("knee taken round its line: turned at most %.1f deg, biggest step %.1f deg\n", turn, jump);
+    CHECK(turn < kKneeSwivelMax + 3.f);
+    CHECK(jump < 12.f);
+}
+
+// review 2026-12-08: with "Feet snap the board" on, a foot on the deck has no leg IK at all; a foot taken off the deck
+// (Detach) has, and a pull out of reach under a lowered pelvis must not leave a slide on it (no effect while it is free,
+// a jump once it is put back on the deck): it stops at the reach
+TEST(low_pelvis_pull_leaves_no_slide_on_a_free_foot_with_the_snap_on) {
+    EditorDoc d;
+    FigureVariant v; v.state = ST_Grind; v.trick = "BS_Tail";
+    const std::string skel = ReadK(kDirK + "_skeleton.json"), fig = ReadK(kDirK + "_figures/" + FigureKey(v) + ".json");
+    std::string err;
+    if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return;
+    d.NewClip(v);
+    const float t = d.HeldViewTime();
+    d.SetEditTime(t);
+    d.Detach(0, t);
+    const BoardFeet b0 = d.FeetAt(t);
+    if (b0.Side(0) || !b0.snap) { std::printf("BS Tail: left foot still on the deck or snap off, skipped\n"); return; }
+    const float o[3] = {0.f, 0.f, -20.f};
+    d.SetPendingPelvis(o);
+    d.CommitKey(t);
+    const int th = BoneK(d, "AMXX_L_Thigh"), ft = BoneK(d, "AMXX_L_Foot");
+    std::vector<FTr> cs;
+    d.ComponentPose(t, cs, false);
+    const FTr f0 = cs[ft];
+    const float dir[3] = {f0.px - cs[th].px, f0.py - cs[th].py, 0.f};
+    const float l = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]);
+    d.IkBegin(ft, t);
+    for (int i = 1; i <= 25; i++) {
+        const float p[3] = {f0.px + dir[0] / l * i, f0.py + dir[1] / l * i, f0.pz};
+        CHECK(d.IkMoveJoint(ft, p, false, false, t));
+        d.TakeKneeLimit();
+    }
+    d.IkEnd();
+    d.CommitKey(t);
+    std::string e2;
+    Clip back;
+    CHECK(ParseClip(d.SaveText(e2), "c", back, e2));
+    const BoardFeet b = EvalBoardFeet(back, t, true);
+    std::printf("free foot, snap on, pelvis -20: slide %.1f %.1f\n", b.slide[0][0], b.slide[0][1]);
+    CHECK(b.slide[0][0] == 0.f && b.slide[0][1] == 0.f);
+}

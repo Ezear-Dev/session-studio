@@ -388,6 +388,7 @@ IkJoint EditorDoc::IkHandle(int bone, int& root, int& upper, int& fore, int& end
 
 void EditorDoc::IkBegin(int bone, float t) {
     ikFeet0Set_ = false;   // 2026-12-08: a new gesture (IkMoveFoot)
+    ikSwivelSet_ = false;   // 2026-12-08 (review): and its knee / elbow turn (IkMoveJoint)
     int r, u, f, h;
     ikBaseHand_ = -1;
     ikKind_ = IkJoint::None;
@@ -542,6 +543,14 @@ bool EditorDoc::IkMoveJoint(int bone, const float target[3], bool keepEnd, bool 
             }
             if (!std::isfinite(delta)) return false;
             {   // 2026-12-08: a knee / an elbow goes round its line only so far (kKneeSwivelMax / kElbowSwivelMax)
+                // review 2026-12-08: the turn is followed through the gesture (unwrapped), so a target taken round past
+                // the opposite side keeps the knee at its limit instead of flipping it to the other one
+                if (ikSwivelSet_) {
+                    while (delta - ikSwivel_ > 180.f) delta -= 360.f;
+                    while (delta - ikSwivel_ < -180.f) delta += 360.f;
+                }
+                ikSwivel_ = delta;
+                ikSwivelSet_ = true;
                 const float most = IsLegBone(skel_.names[u]) ? kKneeSwivelMax : kElbowSwivelMax;
                 delta = delta > most ? most : delta < -most ? -most : delta;
             }
@@ -620,6 +629,11 @@ bool EditorDoc::IkMoveFoot(int footBone, const float target[3], bool keepOrient,
     PelvisRot(t, rot);
     const bool moved = off[0] != 0.f || off[1] != 0.f || off[2] != 0.f || rot[0] != 0.f || rot[1] != 0.f || rot[2] != 0.f;
     float aim[3] = {target[0], target[1], target[2]};
+    // 2026-12-08 (review): the slide below only for a foot already on the deck, or with "Feet snap the board" off: on a
+    // clip without boardFeet and the snap on, writing a slide attached the foot and snapped its sole onto the deck
+    if (!ikFeet0Set_) { ikFeet0_ = FeetAt(t); ikFeet0Set_ = true; }
+    const bool canSlide = moved && !lockKnee && (ikFeet0_.Side(s) || !ikFeet0_.snap);
+    Quat soleQ = TrQ(ikShown_[h]);   // the foot whose sole plane takes the slide (withinReach); the solved one below
     // the keys act before the pelvis move: with a moved pelvis the ankle stays within the reach of the unmoved hip too
     auto withinReach = [&](float p[3]) {
         if (!moved) return;
@@ -632,12 +646,12 @@ bool EditorDoc::IkMoveFoot(int footBone, const float target[3], bool keepOrient,
             const float k = reach / d;
             q[0] = H.px + (q[0] - H.px) * k; q[1] = H.py + (q[1] - H.py) * k; q[2] = H.pz + (q[2] - H.pz) * k;
         };
-        if (lockKnee || !(len(p[0] - H.px, p[1] - H.py, p[2] - H.pz) > reach)) { clampR(p); return; }
+        if (!canSlide || !(len(p[0] - H.px, p[1] - H.py, p[2] - H.pz) > reach)) { clampR(p); return; }
         // 2026-12-08: a free pull out of reach: the keys stop where what is left lies (as far as the reach allows) in the
         // foot's sole plane, so the foot's slide (applied in that plane, see IkMoveFoot) carries it the rest of the way.
         // Moved toward the target across the sole a few times, kept in reach each time: no jump where the reach ends.
         float nrm[3] = {1.f, 0.f, 0.f};   // the sole's up = the foot bone's X
-        QRotVec(TrQ(ikShown_[h]), nrm[0], nrm[1], nrm[2]);
+        QRotVec(soleQ, nrm[0], nrm[1], nrm[2]);
         const float want[3] = {p[0], p[1], p[2]};
         clampR(p);
         for (int it = 0; it < 60; it++) {
@@ -656,6 +670,12 @@ bool EditorDoc::IkMoveFoot(int footBone, const float target[3], bool keepOrient,
         withinReach(ankle);   // the point on the ball around the shown knee can be further than the aim
     } else {
         if (!SolveTwoBoneIK(T, K, F, aim, 0.f, keepOrient, qu, qf, qh)) return false;
+        if (canSlide && !keepOrient) {   // review 2026-12-08: the foot turns with the calf: once more, on the solved sole
+            soleQ = qh;
+            for (int k = 0; k < 3; k++) aim[k] = target[k];
+            withinReach(aim);
+            if (!SolveTwoBoneIK(T, K, F, aim, 0.f, keepOrient, qu, qf, qh)) return false;
+        }
         float up[3] = {K.px - T.px, K.py - T.py, K.pz - T.pz}, low[3] = {F.px - K.px, F.py - K.py, F.pz - K.pz};
         QRotVec(QMul(qu, QInv(TrQ(T))), up[0], up[1], up[2]);
         QRotVec(QMul(qf, QInv(TrQ(K))), low[0], low[1], low[2]);
@@ -689,8 +709,7 @@ bool EditorDoc::IkMoveFoot(int footBone, const float target[3], bool keepOrient,
     // the foot within the reach of the unmoved hip only. What they cannot reach goes into the foot's slide (in its sole
     // plane, applied after the pelvis, in game too): forward, back and sideways up to kFootSlideMax, not along the sole.
     // Each step of the gesture starts again from the slide the foot had when it began.
-    if (moved && !lockKnee && s >= 0) {
-        if (!ikFeet0Set_) { ikFeet0_ = FeetAt(t); ikFeet0Set_ = true; }
+    if (canSlide) {
         BoardFeet w = FeetAt(t);
         if (w.slide[s][0] != ikFeet0_.slide[s][0] || w.slide[s][1] != ikFeet0_.slide[s][1]) {
             w.slide[s][0] = ikFeet0_.slide[s][0];

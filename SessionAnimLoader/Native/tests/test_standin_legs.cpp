@@ -52,7 +52,7 @@ struct Rig {
         GameState g{false, false, false, false, 0.5f};
         const std::string s = state;
         g.riding = s == "riding"; g.pushing = s == "pushing"; g.crouch = s == "crouch"; g.landing = s == "landing";
-        g.running = s == "running";
+        g.running = s == "running"; g.grind = s == "grind";
         p->Apply(cs.data(), n, &set, g, 1.f / 60.f);
         return Local(thigh);
     }
@@ -120,4 +120,23 @@ TEST(a_clip_made_for_the_move_keeps_its_legs) {
     float a = 0.f;
     for (int f = 0; f < 40; f++) a = r.Frame(set, "pushing");
     CHECK(std::fabs(a - 40.f) < 0.5f);
+}
+
+// review 2026-12-08: a grind clip fading out while the skater lands keeps its legs as long as the rest of its body (only
+// ground clips give the legs back)
+TEST(a_grind_clip_fading_out_on_landing_keeps_its_legs) {
+    Rig r;
+    if (r.thigh < 0 || r.spine < 0) return;
+    ClipSet set; set.generation = 1;
+    Clip c = ParseBase("\"Grind\"");
+    std::string err;
+    CHECK(BindClip(c, r.names, err));
+    set.clips.push_back(c);
+    float a = 0.f;
+    for (int f = 0; f < 40; f++) a = r.Frame(set, "grind");
+    CHECK(std::fabs(a - 40.f) < 0.5f);
+    float worst = 0.f;
+    for (int f = 0; f < 30; f++) { a = r.Frame(set, "landing"); worst = std::fmax(worst, std::fabs(a - r.Local(r.spine))); }
+    std::printf("grind out on landing: thigh vs spine at most %.2f deg apart\n", worst);
+    CHECK(worst < 0.5f);
 }

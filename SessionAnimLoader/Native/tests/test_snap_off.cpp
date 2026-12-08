@@ -543,7 +543,7 @@ float TurnGap(const std::vector<FTr>& a, const std::vector<FTr>& b) {   // degre
 }   // namespace
 
 TEST(snap_off_keeps_the_knee_under_a_moved_pelvis) {
-    int completed = 0;
+    int completed = 0, withFeet = 0;   // completed: exact cases, all of them dragged and snapped back; withFeet: with board feet
     for (const bool hold : {true, false})
         for (const float knee : {-42.f, -20.f, 25.f}) for (const float down : {-8.f, -14.f, -20.f}) {
             EditorDoc d;
@@ -561,11 +561,12 @@ TEST(snap_off_keeps_the_knee_under_a_moved_pelvis) {
             CHECK(LegGap(before, after) < 0.2f);
             CHECK(TurnGap(before, after) < 1.f);
             completed++;   // 2026-12-08: since the knee side follows the leg's bend (SolveLeg), leg keys alone often do it
-            if (!HasBoardFeet(d.clip())) continue;
+            // review 2026-12-08: the rest runs for leg keys alone too (it was skipped, and every case had leg keys only)
             std::string err;
             const std::string text = d.SaveText(err);
             Clip back;
-            CHECK(ParseClip(text, "g", back, err) && !back.boardFeet.snap && EvalBoardFeet(back, 0.f, true).Any());
+            CHECK(ParseClip(text, "g", back, err) && !back.boardFeet.snap);
+            if (HasBoardFeet(d.clip())) { withFeet++; CHECK(EvalBoardFeet(back, 0.f, true).Any()); }
             // the foot still goes where it is dragged
             const int foot = RIdx("AMXX_L_Foot");
             const float target[3] = {after[foot].px - 3.f, after[foot].py, after[foot].pz + 6.f};
@@ -582,6 +583,7 @@ TEST(snap_off_keeps_the_knee_under_a_moved_pelvis) {
             CHECK(LegGap(after, now) < 0.01f);
             if (hold) CHECK(!d.BoardLeg(foot));
         }
+    std::printf("snap off under a moved pelvis: %d exact cases, %d with board feet\n", completed, withFeet);
     CHECK(completed > 0);
 }
 
