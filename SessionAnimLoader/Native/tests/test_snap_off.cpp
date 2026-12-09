@@ -90,64 +90,6 @@ TEST(feet_keys_play_in_game_over_time) {
     CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"k","trigger":{"states":["Grind"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"keys":[{"t":0,"knee":200}]}}})", "k", c, err));
 }
 
-// the owner's own grind clips, each on its recording (with the deck)
-TEST(snap_off_on_the_real_grind_clips) {
-    const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
-    auto read = [](const std::string& path, std::string& out) {
-        FILE* f = std::fopen(path.c_str(), "rb");
-        if (!f) return false;
-        out.clear();
-        char buf[65536];
-        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, n);
-        std::fclose(f);
-        return true;
-    };
-    std::string skel, err;
-    if (!read(dir + "_skeleton.json", skel)) return;   // another machine: skipped
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA((dir + "Grind-*.sanim").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
-    int seen = 0;
-    do {
-        std::string text;
-        EditorDoc d;
-        if (!read(dir + fd.cFileName, text) || !d.LoadSkeleton(skel, err) || !d.OpenClip(text, fd.cFileName, err)) continue;
-        if (!d.clip().boardFeet.snap || !d.clip().boardFeet.Any()) continue;
-        {   // an older file is written back as it was
-            std::string plain = text;
-            plain.erase(std::remove(plain.begin(), plain.end(), '\r'), plain.end());
-            Clip c;
-            // (the board feet part: key rotations may change in their last digit when read and written again)
-            CHECK(ParseClip(text, fd.cFileName, c, err));
-            const std::string js = ClipToJson(c);
-            const size_t a = plain.find("boardFeet"), b = js.find("boardFeet");
-            CHECK(a != std::string::npos && b != std::string::npos && plain.substr(a) == js.substr(b));
-        }
-        const FigureVariant v = VariantOfClip(d.clip());
-        std::string fig;
-        if (!read(dir + "_figures/" + FigureKey(v) + ".json", fig) || !d.LoadFigure(fig, v, err) || !d.OpenClip(text, fd.cFileName, err)) continue;
-        // 2026-12-08 (owner: never stop the game from holding the feet on the board): the snap off only stops seating the
-        // soles on the deck; the moves stay moves from the game's feet, no leg key is made, the handles stay
-        for (const float t : {0.f, d.clip().duration * 0.5f}) {
-            EditorDoc one = d;
-            std::vector<FTr> before, after;
-            one.ComponentPose(t, before, false);
-            const size_t tracks = one.clip().tracks.size();
-            const BoardFeet was = one.FeetAt(t);
-            CHECK(one.SetFeetSnap(false, t));
-            one.ComponentPose(t, after, false);
-            const BoardFeet now = one.FeetAt(t);
-            CHECK(one.clip().tracks.size() == tracks && one.BoardFeetOn() && one.FeetRiseMode());
-            for (int s = 0; s < 2; s++) CHECK(now.knee[s] == was.knee[s] && now.slide[s][0] == was.slide[s][0] && now.turn[s] == was.turn[s]);
-            std::printf("snap off, %s at %.2f s: legs move %.3f cm (not seated on the deck any more)\n", fd.cFileName, t, LegGap(before, after));
-            CHECK(one.Undo() && one.clip().boardFeet.snap);
-            seen++;
-        }
-    } while (FindNextFileA(h, &fd));
-    FindClose(h);
-    std::printf("snap off: %d checks on real grind clips\n", seen);
-}
-
 // a keyed foot rising from zero must not jump onto the deck once the value leaves zero
 TEST(feet_keys_from_zero_do_not_jump) {
     std::string err;
@@ -179,29 +121,6 @@ TEST(feet_keys_from_zero_do_not_jump) {
     CHECK(d.FeetAt(0.f).Side(0) && !d.FeetAt(0.f).Side(1));
     CHECK(LegGap(a, b) < 0.1f);
     CHECK(!d.clip().boardFeet.placed[0]);
-}
-
-// owner's report (2026-12-05): Held Pose off, snap off, an arm keyed mid-clip, snap on again: the arm keys must stay
-TEST(snap_back_on_keeps_the_arm_keys) {
-    EditorDoc d;
-    CHECK(Open(d));
-    d.SetHold(false, 0.f);
-    d.SetFeetSnap(false, 0.f);
-    const int arm = RIdx("AMXX_R_UpperArm");
-    d.SetPending(arm, QFromRotatorDeg(0, 45, 0));
-    d.CommitKey(0.9f);
-    const std::vector<float> keys = d.KeyTimes(arm);
-    CHECK(keys.size() == 2);
-    d.SetFeetSnap(true, 0.9f);
-    CHECK(d.KeyTimes(arm) == keys && !d.IsHold());
-    bool row = false;
-    for (const auto& g : d.KeyGroups(false)) for (int b : g.bones) row = row || b == arm;
-    CHECK(row && d.KeyTimesBones({arm}) == keys);
-    std::string err;
-    const std::string text = d.SaveText(err);
-    EditorDoc again;
-    CHECK(Open(again) && again.OpenClip(text, "g.sanim", err));
-    CHECK(again.KeyTimes(arm) == keys && !again.IsHold());
 }
 
 // ---- step 3b: attached / free feet with the snap on
@@ -244,7 +163,6 @@ float Height(const EditorDoc& d, const FTr& p) {   // along the deck's up
 // pull the foot by "lift" cm along the deck's up with the leg IK and key it
 bool Pull(EditorDoc& d, const char* foot, float lift, float t) {
     const int b = BoneNamed(d, foot);
-    d.SetEditTime(t);
     std::vector<FTr> cs;
     d.ComponentPose(t, cs, false);
     float up[3];

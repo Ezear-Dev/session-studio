@@ -155,8 +155,9 @@ TEST(feet_on_a_manual_keep_the_handles_and_make_no_leg_key) {
     CHECK(FeetFollowGame(d.clip().states) && d.BoardFeetOn() && d.FeetRiseMode());   // 2026-12-08: automatic seating
     const float t = d.HeldViewTime();
     d.BoardFootTurnBy(0, 12.f, t);
-    CHECK(d.SetFeetSnap(false, t));
-    CHECK(d.BoardFeetOn() && d.FeetRiseMode() && !d.FreeFeet());
+    d.Checkpoint("snap");
+    d.clip().boardFeet.snap = false;   // an older clip saved with the snap off
+    CHECK(d.BoardFeetOn() && d.FeetRiseMode());
     CHECK(d.clip().tracks.empty() && d.FeetAt(t).turn[0] == 12.f);
     for (const char* b : {"AMXX_L_Thigh", "AMXX_L_Calf", "AMXX_L_Foot"}) CHECK(!d.IsEditable(FIdx(b)) && d.BoardLeg(FIdx(b)));
     CHECK(d.Undo() && d.clip().boardFeet.snap);
@@ -218,11 +219,11 @@ TEST(feet_old_leg_keys_convert_to_moves_from_the_games_foot) {
         EditorDoc d;
         CHECK(OpenManual(d));
         const float t = d.HeldViewTime();
-        if (!snap) CHECK(d.SetFeetSnap(false, t));
+        if (!snap) d.clip().boardFeet.snap = false;   // an older clip saved with the snap off
         Add(d, "AMXX_L_Thigh", QFromRotatorDeg(0, -15, 8));
         Add(d, "AMXX_L_Calf", QFromRotatorDeg(0, 12, 0));
         Add(d, "AMXX_Head", QFromRotatorDeg(0, 10, 0));
-        CHECK(d.OldLegKeys() && !d.FreeSide(0, t) && !d.IsEditable(FIdx("AMXX_L_Thigh")));
+        CHECK(d.OldLegKeys() && !d.IsEditable(FIdx("AMXX_L_Thigh")));
         const int lf = FIdx("AMXX_L_Foot");
         std::vector<FTr> a, b;
         d.ComponentPose(t, a, false);

@@ -547,22 +547,6 @@ bool EditorDoc::Pending(int bone, Quat* q) const {
 void EditorDoc::CommitKey(float t) {
     LockGuard lockGuard{*this};   // 2026-11-26: locked start and end, after the change
     if (!std::isfinite(t)) t = 0.f;
-    editT_ = t;   // what may be keyed is what is free at this time
-    // 2026-12-06 (owner: a knee pulled with "foot stays in place" still moved the foot): only a foot that this change
-    // MOVES may attach to the deck afterwards (a knee turn leaves it exactly where it is)
-    bool footMoved[2] = {false, false};
-    if (BoardFeetOn() && !pending_.empty()) {
-        std::vector<FTr> with, without;
-        ComponentPose(t, with, false);
-        const std::map<int, Quat> kept = pending_;
-        pending_.clear();
-        ComponentPose(t, without, false);
-        pending_ = kept;
-        for (int s = 0; s < 2; s++) {
-            const FTr &a = with[rig_.foot[s]], &b = without[rig_.foot[s]];
-            footMoved[s] = std::fabs(a.px - b.px) + std::fabs(a.py - b.py) + std::fabs(a.pz - b.pz) > 0.5f;
-        }
-    }
     const float tPose = std::clamp(t, 0.f, clip_.duration);   // the instant shown (its original animation)
     t = KeyTime(tPose);                                        // where the key goes (0 for a held pose)
     // hold keys: a key belongs to one bone only; without them, the new key would change that bone's pose
@@ -648,11 +632,8 @@ void EditorDoc::CommitKey(float t) {
         std::sort(clip_.pelvis.begin(), clip_.pelvis.end(), [](const PosKey& a, const PosKey& b2) { return a.t < b2.t; });
         pelPending_ = false;
     }
-    bool legKeyed[2] = {false, false};
-    for (auto& kv : pending_) if (LegSide(kv.first) >= 0) legKeyed[LegSide(kv.first)] = true;
     pending_.clear();
     rotPending_ = false;
-    for (int s = 0; s < 2; s++) if (legKeyed[s] && footMoved[s]) TryAttach(s, tPose);
 }
 
 void EditorDoc::DeleteKeysAt(float t, int bone) {

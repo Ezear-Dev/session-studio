@@ -47,11 +47,9 @@ TEST(manual_board_slide_stays_a_move_from_the_games_foot) {
     EditorDoc d;
     if (!OpenMove(d, ST_Manual, nullptr)) return;
     const float t = d.HeldViewTime();
-    d.SetEditTime(t);
     CHECK(d.IsHold());
     CHECK(Slide(d, 12.f, t));
     CHECK(std::fabs(d.clip().boardFeet.slide[0][0]) + std::fabs(d.clip().boardFeet.slide[0][1]) > 5.f);
-    CHECK(!d.SettleBoardSlide(0, t));
     CHECK(std::fabs(d.clip().boardFeet.slide[0][0]) + std::fabs(d.clip().boardFeet.slide[0][1]) > 5.f);
     for (const Track& tr : d.clip().tracks) CHECK(!IsLegBone(tr.bone));
 }
@@ -60,9 +58,7 @@ TEST(grind_board_slide_is_not_settled) {
     EditorDoc d;
     if (!OpenMove(d, ST_Grind, "BS_Smith")) return;
     const float t = d.HeldViewTime();
-    d.SetEditTime(t);
     CHECK(Slide(d, 8.f, t));
-    CHECK(!d.SettleBoardSlide(0, t));
     CHECK(std::fabs(d.clip().boardFeet.slide[0][0]) + std::fabs(d.clip().boardFeet.slide[0][1]) > 3.f);
 }
 
@@ -71,7 +67,6 @@ TEST(manual_repeated_board_slides_do_not_bend_the_toes_more) {
     EditorDoc d;
     if (!OpenMove(d, ST_Manual, nullptr)) return;
     const float t = d.HeldViewTime();
-    d.SetEditTime(t);
     const int f = Bone(d, "AMXX_L_Foot"), toe = Bone(d, "AMXX_L_Toe0");
     auto toeBend = [&]() {
         std::vector<FTr> cs;
@@ -80,12 +75,10 @@ TEST(manual_repeated_board_slides_do_not_bend_the_toes_more) {
         return 2.f * std::acos(std::fmin(1.f, std::fabs(l.w))) * 57.29578f;
     };
     CHECK(Slide(d, 6.f, t));
-    d.SettleBoardSlide(0, t);
     const float first = toeBend();
     float worst = 0.f;
     for (int i = 0; i < 4; i++) {   // back and forth: the same two places again and again
         CHECK(Slide(d, i % 2 ? 6.f : -6.f, t));
-        d.SettleBoardSlide(0, t);
         if (i % 2) worst = std::fmax(worst, std::fabs(toeBend() - first));
     }
     std::printf("manual repeated slides: toe bend %.2f deg, drift back at the same place %.2f deg\n", first, worst);

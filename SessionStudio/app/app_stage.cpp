@@ -243,7 +243,7 @@ void App::ToolInfo(std::string& what, std::string& tool, ImVec4& col) const {
     for (int k = 0; k < kLimbs; k++) if (LimbBone(k) == sel_) what = kLimbLabel[k];
     if (what.empty()) what = BoneLabelUi(doc_.skeleton().names[sel_]);
     if (sel_ == doc_.PelvisBone()) { tool = pelvisTurn_ ? "Turn (the feet stay)" : "Move (the feet stay)"; col = theme::AccentHi; return; }
-    if (doc_.BoardLeg(sel_)) {   // v0.32 (a free foot reads as any leg: its pull or its rings)
+    if (doc_.BoardLeg(sel_)) {   // v0.32: a leg of a clip on the board: the board handles
         const bool knee = IsKneeBone(doc_.skeleton().names[sel_]);
         tool = knee ? "Pull the knee (foot on the board)" : ikMode_ ? "Pull: slide the foot, vertical arrow = heel / toes" : "Turn the foot flat";
         col = ImVec4(0.212f, 0.773f, 0.941f, 1.f);
@@ -732,7 +732,6 @@ void App::ViewPanel() {
             const ImGuizmo::OPERATION rings = riseMode ? (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Y | ImGuizmo::ROTATE_Z) : (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Z);
             if (ImGuizmo::Manipulate(view, proj, turn ? rings : ImGuizmo::TRANSLATE, turn ? ImGuizmo::LOCAL : ImGuizmo::WORLD, m)) {
                 if (!dragCheckpointed_) { doc_.Checkpoint(knee ? "knee" : turn ? "foot turn" : "foot"); dragCheckpointed_ = true; if (!knee && !turn) doc_.BoardKneeLockBegin(side, t_); }
-                if (!knee) boardDragSide_ = side;
                 const float target[3] = {m[12], -m[13], m[14]};
                 bool ok = true;
                 if (knee) ok = doc_.BoardKneeToward(side, target, t_);
@@ -758,7 +757,7 @@ void App::ViewPanel() {
                         if (status_ != msg) Status(msg);
                     }
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2] && riseMode) {
-                    ok = doc_.BoardFootRiseTo(side, target, t_);   // the vertical arrow, snap off: the whole foot up or down
+                    ok = doc_.BoardFootRiseTo(side, target, t_);   // the vertical arrow: the whole foot up or down (rise)
                     char msg[64];
                     snprintf(msg, sizeof(msg), "foot height: %.1f cm from the game's foot", doc_.FeetAt(t_).rise[side]);
                     if (status_ != msg) Status(msg);
@@ -767,7 +766,6 @@ void App::ViewPanel() {
                 else ok = doc_.BoardFootTo(side, target, t_);     // the other arrows: slide on the deck
                 if (!ok) Status("not possible here");
                 if (doc_.TakeKneeLimit()) Status("knee locked: the foot stays one shin from its knee (untick Lock knee to go further)");
-                if (doc_.TakeDetached()) Status("the foot came off the board: drag it freely, bring it back near the deck to attach it");
             }
             usingGizmo = ImGuizmo::IsUsing();
             if (usingGizmo && ringBuilt) {   // the first frame of a ring gesture: keep this ring until it ends
@@ -794,7 +792,7 @@ void App::ViewPanel() {
             if (!dragCheckpointed_) { doc_.Checkpoint(label); dragCheckpointed_ = true; doc_.IkBegin(sel_, t_); }
             const float target[3] = {m[12], -m[13], m[14]};
             const bool body = bodyFollow_ && ikKind == IkJoint::End && !leg;   // P6 lot 2: the spine follows the hand
-            if (!(body ? doc_.IkMoveHandBody(ikH, target, keepHand_, t_) : doc_.IkMoveJoint(sel_, target, leg ? footInPlace_ : keepInPlace_, leg ? keepFoot_ : keepHand_, t_))) Status("IK not possible here");
+            if (!(body ? doc_.IkMoveHandBody(ikH, target, keepHand_, t_) : doc_.IkMoveJoint(sel_, target, keepInPlace_, keepHand_, t_))) Status("IK not possible here");
             if (doc_.TakeKneeLimit()) Status("knee locked: the foot stays one shin from its knee (untick Lock knee to go further)");
         }
         usingGizmo = ImGuizmo::IsUsing();
@@ -868,9 +866,6 @@ void App::ViewPanel() {
         usingGizmo = ImGuizmo::IsUsing();
     }
     if (!usingGizmo) {
-        // 2026-12-07 (owner): a held manual keeps a board slide / turn as leg keys once the arrow is released
-        if (boardDragSide_ >= 0 && dragCheckpointed_) doc_.SettleBoardSlide(boardDragSide_, t_);
-        boardDragSide_ = -1;
         dragCheckpointed_ = false; rollLock_ = 0; ringPinned_ = false; doc_.BoardKneeLockEnd();
     }
 

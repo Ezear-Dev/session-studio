@@ -51,10 +51,10 @@ TEST(every_kind_riding_clip_has_board_feet) {
     Clip back;
     CHECK(!text.empty() && ParseClip(text, "r", back, err) && back.boardFeet.snap && back.boardFeet.turn[0] == 10.f);
     CHECK(text.find(R"("snap")") == std::string::npos);   // on is what a riding clip reads without it
-    d.SetFeetSnap(false, 0.f);   // 2026-12-08 off: still moves from the game's foot (not seated), never free leg keys
+    d.clip().boardFeet.snap = false;   // an older clip saved with the snap off: still moves from the game's foot, never leg keys
     CHECK(d.BoardFeetOn() && d.FeetRiseMode() && !d.IsEditable(thigh) && !d.IsEditable(foot));
     CHECK(d.FeetAt(0.f).turn[0] == 10.f);
-    d.SetFeetSnap(true, 0.f);
+    d.clip().boardFeet.snap = true;
     CHECK(d.BoardFeetOn() && !d.IsEditable(thigh));
 }
 
@@ -63,7 +63,7 @@ TEST(every_kind_trick_feet_follow_the_game) {
     EditorDoc d;
     CHECK(Open(d, ST_Trick, "Kickflip"));
     const int thigh = RIdx("AMXX_L_Thigh");
-    CHECK(!d.clip().boardFeet.snap && d.BoardFeetOn() && d.FeetRiseMode() && !d.FreeFeet() && !d.LegKeysFree());
+    CHECK(!d.clip().boardFeet.snap && d.BoardFeetOn() && d.FeetRiseMode());
     CHECK(!d.IsEditable(thigh) && d.BoardLeg(thigh));
     std::string err;
     d.clip().pelvis.push_back(PosKey{0.f, {0.f, 0.f, -3.f}, true});   // something to save
@@ -74,7 +74,7 @@ TEST(every_kind_trick_feet_follow_the_game) {
     CHECK(ParseClip(text, "t", back, err) && EvalBoardFeet(back, 0.f, false).autoSeat);   // the mod seats it by itself
     EditorDoc landing;   // 2026-12-10 (owner): landings too, no leg keys any more
     CHECK(Open(landing, ST_Landing, "Kickflip"));
-    CHECK(landing.BoardFeetOn() && !landing.IsEditable(thigh) && !landing.LegKeysFree() && landing.BoardLeg(thigh));
+    CHECK(landing.BoardFeetOn() && !landing.IsEditable(thigh) && landing.BoardLeg(thigh));
 }
 
 TEST(every_kind_old_trick_clip_with_leg_keys_plays_and_converts) {
@@ -111,7 +111,7 @@ TEST(every_kind_riding_clip_with_leg_keys_stays_locked) {   // an older manual /
 TEST(every_kind_deck_upside_down_is_not_followed_out_of_a_grind) {
     EditorDoc t;
     CHECK(Open(t, ST_Trick, "Kickflip", true));
-    t.SetFeetSnap(true, 0.f);
+    t.clip().boardFeet.snap = true;
     BoardPose deck;
     CHECK(t.DeckFor(0.f, deck));
     float up[3] = {0.f, 0.f, 1.f};
@@ -136,7 +136,6 @@ TEST(every_kind_trick_with_only_foot_moves_saves) {
     CHECK(Open(d, ST_Trick, "Ollie"));
     CHECK(!d.IsHold());
     const float t = 0.3f;
-    d.SetEditTime(t);
     d.Checkpoint("foot turn");
     d.BoardFootTurnBy(0, 15.f, t);
     std::printf("trick foot move: feet keys %d / %d, constants %d, tracks %d\n", (int)d.clip().feetA[0].size(), (int)d.clip().feetA[1].size(),

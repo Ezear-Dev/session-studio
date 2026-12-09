@@ -75,7 +75,7 @@ public:
     int BoneCount() const { return (int)skel_.names.size(); }
     // upper body, and the legs in a trick clip; in a looping clip, the legs stay locked
     bool IsEditable(int bone) const {
-        return bone >= 0 && bone < (int)editable_.size() && (editable_[bone] || (leg_[bone] && (LegsEditable() || FreeLeg(bone))));
+        return bone >= 0 && bone < (int)editable_.size() && editable_[bone];   // 2026-12-10: legs are never keyed (feet follow the game)
     }
     // 2026-11-25: the first key put after t = 0 also keys the start with the game's pose (off only in old tests)
     bool autoStartKey = true;
@@ -86,18 +86,8 @@ public:
     void BoardKneeLockBegin(int side, float t);   // a board handle's gesture starts: remember where the knee is
     bool IsTrickClip() const { return (clip_.states & ST_Trick) != 0; }
     // 2026-11-25 landing sync: a landing clip (state Landing; named = the landing of one trick, edited over that
-    // trick's recorded ground tail). Legs are editable in trick and landing clips.
+    // trick's recorded ground tail).
     bool IsLandingClip() const { return (clip_.states & ST_Landing) != 0 && !IsTrickClip(); }
-    // 2026-12-05: a grind clip with "Feet snap the board" off: its legs are posed like any other bone
-    // 2026-12-08 (owner): only tricks and landings; in the other kinds on the board (FeetFollowGame) a foot is never posed
-    // by leg keys, the snap off keeps the board handles (moves from the game's foot, not seated on the deck)
-    bool FreeFeet() const { return FeetOnBoardKind(clip_.states) && !clip_.boardFeet.snap && !FeetFollowGame(clip_.states); }
-    // 2026-12-07: a trick or a landing has its snap off by default (legs posed freely, as before); with it on, the board handles
-    bool LegsEditable() const { return FreeFeet(); }
-    // leg keys alone make a foot free (and a foot may come off the board) in tricks and landings, where they always did;
-    // 2026-12-08: no longer in grinds (owner: never stop the game from holding the feet on the board): a foot stops at its limit
-    // 2026-12-09: no longer in tricks either (FeetFollowGame): only landings
-    bool LegKeysFree() const { return (clip_.states & (ST_Trick | ST_Landing)) != 0 && !FeetFollowGame(clip_.states); }
     // 2026-12-08: a clip of those kinds whose legs are still posed by leg keys (made before): its feet do not follow the board
     bool OldLegKeys() const;
     // its leg keys become moves from the game's foot (boardFeet) giving the same pose, at their key times (a held pose: at
@@ -106,15 +96,7 @@ public:
     bool ConvertLegKeys(float t, float* worstCm = nullptr, float* worstDeg = nullptr);
     bool DeckFor(float t, BoardPose& out) const;   // the deck the feet snap to at t (snap on): the recorded one; upright rule out of a grind
     void SeatWeightsFor(float t, const BoardFeet& f, float w[2]) const { SeatWeightsAt(t, f, w); }   // the preview's seat weights (tests)
-    // 2026-12-05 (step 3b), grind clips with the snap on: a foot is ATTACHED to the deck (board handles) or FREE (posed
-    // like any bone). Free: it has leg keys and no board settings at that time. Brought near the deck it attaches;
-    // pulled well above it or off its edge it comes free. The instant shown decides what can be edited
-    void SetEditTime(float t) { editT_ = t; }
-    bool FreeSide(int side, float t) const;
-    bool BoardLeg(int bone) const;   // this bone is moved by the board handles now (attached foot of a grind)
-    bool TryAttach(int side, float t);   // a free foot near the deck attaches (a key when not held); true if it did
-    void Detach(int side, float t);      // the foot stays where it is seen, as leg keys, and comes free
-    bool TakeDetached() { const bool d = detached_; detached_ = false; return d; }   // a board handle freed a foot
+    bool BoardLeg(int bone) const;   // a leg bone of a clip on the board: moved by the board handles
     bool BoardFootRollAxis(int side, float t, float axis[3]) const;
     void BoardFootRollBy(int side, float deg, float t = 0.f);
     // held pose (play.hold): one pose (the keys at t = 0) applied all the time over the game's own animation; the
@@ -217,7 +199,7 @@ public:
     // from that base (no drift with the mouse path), IkEnd ends the gesture. Without IkBegin, the current pose is the base.
     // bone can be any bone with a handle (IkHandle); the base also covers the clavicle for the shoulder
     void IkBegin(int bone, float t);
-    void IkEnd() { ikBaseHand_ = -1; ikKind_ = IkJoint::None; lockSet_[0] = lockSet_[1] = false; ikFeet0Set_ = false; ikSwivelSet_ = false; }
+    void IkEnd() { ikBaseHand_ = -1; ikKind_ = IkJoint::None; lockSet_[0] = lockSet_[1] = false; ikSwivelSet_ = false; }
     // IK handle of the selected bone (hand/fingers, foot/toes -> End; Forearm, Calf -> Mid; UpperArm, Clavicle -> Root;
     // the rest, and any locked bone -> None). Chain root (clavicle, -1 except Root) -> upper -> fore -> end.
     IkJoint IkHandle(int bone, int& root, int& upper, int& fore, int& end) const;
@@ -250,11 +232,6 @@ public:
     // the board handles move the feet from the game's foot without seating them on the deck: the foot may rise off it
     // 2026-12-08: in the kinds whose feet follow the game each foot is seated by itself (automatic), so always
     bool FeetRiseMode() const { return BoardFeetOn() && FeetFollowGame(clip_.states); }
-    // Turns "Feet snap the board" on or off. One undo step. t: the instant shown.
-    // FeetFollowGame kinds (2026-12-08): only the seating on the deck changes, the moves stay moves from the game's foot.
-    // Tricks and landings: off, the feet stay where they are seen (boardFeet become leg keys); on, the leg keys are
-    // removed. false: a foot could not stay exactly (with the pelvis moved, leg keys reach from the hip before the move)
-    bool SetFeetSnap(bool on, float t);
     int LegSide(int bone) const;
     // the settings at t (keys when the clip has them, see Clip::feetA). Held clips keep one value; else the handles key it
     BoardFeet FeetAt(float t) const { return EvalBoardFeet(clip_, KeyTime(t), LoopsInTime()); }
@@ -267,9 +244,6 @@ public:
     void ResetFeet();   // the game's feet: board settings, their keys and the leg keys removed (one undo step)
     bool BoardKneeToward(int side, const float target[3], float t);
     bool BoardKneeSet(int side, float deg, float t);   // the same knee turn by its value (inspector slider)
-    // 2026-12-07: a board gesture ended on a held Manual / Nose Manual: its slide and turn become leg keys, the foot stays
-    // attached (the pose does not change); false if nothing was done
-    bool SettleBoardSlide(int side, float t);
     bool BoardFootTo(int side, const float target[3], float t);
     bool BoardFootTurnTo(int side, Quat footComp, float t);
     // 2026-12-05 (owner: the rings spun out of control): the ring is built on the turn axis and adds its own step each
@@ -453,30 +427,16 @@ private:
     // (a grind's leg keys are the user's whether the snap is on or off: shown, moved and deleted either way)
     // leg tracks stay locked unless the legs are editable. 2026-12-10: a board kind never keys legs any more (its feet
     // follow the game), so an older clip's leg tracks there are locked too ("all" never deletes them; Convert replaces them)
-    bool EditableName(const std::string& n) const { return IsEditableBone(n) || (IsLegBone(n) && LegsEditable()); }
+    bool EditableName(const std::string& n) const { return IsEditableBone(n); }
     // the position-like key lists that belong to bone (-1 = all): pelvis offset, board feet of its leg
     std::vector<std::vector<PosKey>*> PosLists(int bone);
     std::vector<const std::vector<PosKey>*> PosLists(int bone) const;
-    // startFree: when this makes the side's first keys, the foot was free at the start and stays free there
-    void StoreFeet(int side, float t, const BoardFeet& f, bool startFree = false);
-    bool FreeLeg(int bone) const;   // a leg bone of a free foot at editT_
-    // leg keys giving what is seen at time "at" for side s (keyed at tau); false if the ankle can not be kept exactly
-    // keepTracks: the keys go into the existing tracks (their weight counts), else into new ones (weight 1)
-    // a pulled foot, when the knee is locked or the pelvis was moved (solved on the leg as shown)
-    bool IkMoveFoot(int foot, const float target[3], bool keepOrient, float t);
-    // leg keys (base frame, before the pelvis move) whose ankle and knee come out nearest to these once the pelvis is
-    // moved; returns the squared knee miss (1e30: no solution)
-    float FindLegUnderPelvis(int s, const std::vector<FTr>& base, const float ankle[3], const float knee[3], Quat footQ,
-                             const float off[3], const float rot[3], Quat& thigh, Quat& calf, std::vector<FTr>& posed) const;
+    void StoreFeet(int side, float t, const BoardFeet& f);
     bool BoardSlideTo(int side, const float target[3], float t);   // the slide that brings the ankle nearest the target
     bool SeatLockedKnee(int side, const float want[3], float t);   // "Lock knee" on a foot on the board; false: missed
-    std::vector<FTr> ikShown_;            // a leg gesture: the pose as shown when it began
     float lockKnee_[2][3] = {};           // the knee to keep, per side, during a board gesture
     bool lockSet_[2] = {false, false};
     bool kneeLimited_ = false;
-    bool BakeLeg(int s, float at, float tau, std::vector<std::pair<int, Key>>& out, bool keepTracks, float* kneeOut = nullptr);
-    float editT_ = 0.f;
-    bool detached_ = false;
 
     SkeletonFile skel_;
     MirrorMap map_;
@@ -503,8 +463,6 @@ private:
     std::vector<PosKey> rotBefore_;
     std::vector<PosKey> ikPelRot_;       // 2026-12-06: the pelvis rotation keys when a back gesture began
     std::vector<FTr> ikBody_;             // P6 lot 2: whole pose at the start of an arm gesture (spine follow)
-    BoardFeet ikFeet0_;                   // 2026-12-08: the feet when a foot gesture under a moved pelvis began (IkMoveFoot)
-    bool ikFeet0Set_ = false;
     float ikSwivel_ = 0.f;                // 2026-12-08 (review): the knee / elbow turn of the gesture, unwrapped (IkMoveJoint)
     bool ikSwivelSet_ = false;
     std::map<int, Quat> ikPendBase_;      // P6 lot 2: pending changes at the start of that gesture

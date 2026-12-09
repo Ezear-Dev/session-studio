@@ -78,7 +78,6 @@ TEST(lock_knee_foot_on_the_board) {
         if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) continue;
         d.NewClip(v);
         const float t = d.HeldViewTime();
-        d.SetEditTime(t);
         for (int side = 0; side < 2; side++)
             for (const float step : {2.5f, -2.5f}) {
                 const char* pre = side == 0 ? "AMXX_L_" : "AMXX_R_";
@@ -117,50 +116,6 @@ TEST(lock_knee_foot_on_the_board) {
     CHECK(worstLocked < 1.5f);
 }
 
-// a free foot keyed next to the deck attaches again: exactly the same with "Lock knee" on (real recordings)
-TEST(lock_knee_does_not_change_the_re_attach) {
-    const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
-    auto read = [](const std::string& p) { std::ifstream in(p, std::ios::binary); std::stringstream ss; ss << in.rdbuf(); return ss.str(); };
-    const std::string skel = read(dir + "_skeleton.json");
-    int attached = 0;
-    for (const char* grind : {"BS_50-50", "BS_Smith", "BS_Boardslide", "BS_Tail", "BS_Blunt", "BS_Noseslide", "FS_Crooked"}) {
-        FigureVariant v; v.state = ST_Grind; v.trick = grind;
-        const std::string fig = read(dir + "_figures/" + FigureKey(v) + ".json");
-        EditorDoc d;
-        std::string err;
-        if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) continue;
-        d.NewClip(v);
-        const float t = d.HeldViewTime();
-        for (int side = 0; side < 2; side++) {
-            int foot = -1;
-            for (int b = 0; b < d.BoneCount(); b++) if (d.skeleton().names[b] == (side == 0 ? "AMXX_L_Foot" : "AMXX_R_Foot")) foot = b;
-            std::string out[2];
-            for (int lk = 0; lk < 2; lk++) {
-                EditorDoc one = d;
-                one.SetEditTime(t);
-                one.Detach(side, t);
-                std::vector<FTr> cs;
-                one.ComponentPose(t, cs, false);
-                float to[3]; P3(cs[foot], to); to[0] += 2.f; to[2] += 1.f;
-                // a stale knee from an earlier gesture must not count either
-                one.lockKnee = lk != 0;
-                one.BoardKneeLockBegin(side, t);
-                const bool free = one.lockKnee;
-                one.lockKnee = false;
-                one.IkBegin(foot, t);
-                if (!one.IkMoveJoint(foot, to, true, false, t)) continue;
-                one.lockKnee = free;
-                one.CommitKey(t);
-                one.IkEnd();
-                out[lk] = ClipToJson(one.clip());
-                if (lk == 0 && one.BoardLeg(foot)) attached++;
-            }
-            CHECK(out[0] == out[1]);
-        }
-    }
-    if (!skel.empty()) std::printf("re-attach with Lock knee on and off: same clips, %d feet attached again", attached), std::puts("");
-}
-
 // the inspector's "knee" slider on a foot attached to the board: it sets the clip's knee turn
 TEST(knee_slider_turns_the_knee_of_a_foot_on_the_board) {
     EditorDoc free, d;
@@ -170,7 +125,6 @@ TEST(knee_slider_turns_the_knee_of_a_foot_on_the_board) {
     const float deckZ = f[LIdx("AMXX_L_Foot")].pz - 8.f;   // the deck under the made-up feet, so the legs stay bent
     CHECK(Setup(d, true, deckZ));
     const float t = d.HeldViewTime();
-    d.SetEditTime(t);
     const int foot = LIdx("AMXX_L_Foot"), calf = LIdx("AMXX_L_Calf");
     CHECK(d.BoardLeg(foot));
     std::vector<FTr> a, b;

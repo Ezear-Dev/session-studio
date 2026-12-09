@@ -116,13 +116,13 @@ void App::InspectorSelection() {
             if (ImGui::IsItemActivated()) doc_.CheckpointState(st, "knee");
             if (changed) doc_.BoardKneeSet(side, knee, t_);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Turns the knee around the hip -> foot axis; the foot stays on the board.\n+ moves the knee away from the other leg.");
-        } else if (doc_.IkChain(sel_, iu, ifo, ih)) {
-            const bool sliderOff = handle == IkJoint::Mid && !(legSel ? footInPlace_ : keepInPlace_);
+        } else if (!legSel && doc_.IkChain(sel_, iu, ifo, ih)) {   // 2026-12-10: legs are never pulled by IK any more
+            const bool sliderOff = handle == IkJoint::Mid && !keepInPlace_;
             if (sliderOff) ImGui::BeginDisabled();
             if (!elbowActive_) elbowDeg_ = 0.f;
             const EditorDoc::State st = doc_.SaveState();
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.f);
-            const bool changed = ImGui::SliderFloat(legSel ? "knee" : "elbow", &elbowDeg_, -180.f, 180.f, "%+.0f°");
+            const bool changed = ImGui::SliderFloat("elbow", &elbowDeg_, -180.f, 180.f, "%+.0f°");
             if (ImGui::IsItemActivated()) {
                 doc_.CheckpointState(st, "elbow");
                 doc_.IkBegin(ih, t_);
@@ -130,11 +130,11 @@ void App::InspectorSelection() {
                 doc_.ComponentPose(t_, cs, false, true);
                 ikSliderTarget_[0] = cs[ih].px; ikSliderTarget_[1] = cs[ih].py; ikSliderTarget_[2] = cs[ih].pz;
             }
-            if (changed) doc_.IkMoveHand(ih, ikSliderTarget_, elbowDeg_, legSel ? keepFoot_ : keepHand_, t_);
+            if (changed) doc_.IkMoveHand(ih, ikSliderTarget_, elbowDeg_, keepHand_, t_);
             elbowActive_ = ImGui::IsItemActive();
             if (ImGui::IsItemDeactivated()) { doc_.IkEnd(); elbowDeg_ = 0.f; }
             if (sliderOff) ImGui::EndDisabled();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip(legSel ? "Turns the knee around the hip -> foot axis." : "Turns the elbow around the shoulder -> hand axis.");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Turns the elbow around the shoulder -> hand axis.");
         }
         if (doc_.ArmSide(sel_) >= 0) {   // 2026-11-25: shoulder check (the game mesh crushes an over-raised / rolled arm)
             const int side = doc_.ArmSide(sel_);
@@ -230,26 +230,14 @@ void App::InspectorSelection() {
     }
 }
 
-// v0.32: the legs of a grind clip. Snap on (default): the knees and feet are moved with the handles of the view, the
-// feet staying on the board (clip field boardFeet). Off: the legs are posed like any other bone, with keys
+// v0.32: the feet of a clip on the board. 2026-12-10: every board kind follows the game's feet (FeetFollowGame): the
+// card only explains it; the "Feet snap the board" switch and free feet are gone
 void App::InspectorBoardFeet() {
-    const BoardFeet f = doc_.clip().boardFeet;
     ImGui::SeparatorText("Feet");
-    const bool follow = FeetFollowGame(doc_.clip().states);   // 2026-12-08: the feet always follow the game's feet here
-    if (follow) {   // 2026-12-08 (owner): automatic, each foot on its own; no switch
-        ImGui::PushTextWrapPos(0.f);
-        ImGui::TextDisabled("%s", "Each foot snaps to the board by itself when its sole is near the deck. Pick a foot: the up arrow raises it off the board, the rings turn it.");
-        ImGui::PopTextWrapPos();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Your feet are always moved FROM the game's own feet, so in game they keep following the board.\nA sole within 2 cm of the deck is seated on it (the toes bend with a heel lift); from 5 cm it is free\n(the whole shoe turns, the toes stay straight); in between it goes smoothly from one to the other.\nHeld pose: the same all the time. Not held: keyed at the playhead.\nThe game stays the real test: other mods move the body too.");
-    } else {
-        bool snap = f.snap;
-        if (ui::Switch("##feetsnap", &snap, "Feet snap the board")) {
-            if (doc_.HasPending()) Status("set or discard the pending change first (K)");
-            else if (!doc_.SetFeetSnap(snap, t_)) Status("a knee or foot could not be kept exactly (pelvis moved far): check that leg, Ctrl+Z to go back");
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "On: pick a knee or a foot in the view; the feet slide, turn, lift and roll on the board and stay on it.\nPull a foot well above the board or off its edge: it comes free. Bring a free foot near the deck: it attaches.\nOff (default for tricks and landings): pose the feet and knees freely, with keys, like the hands.\nThe game stays the real test.");
-        ImGui::TextDisabled("%s", f.snap ? "Pick a knee or a foot in the view." : "Feet are free: pick a foot or a knee, drag it.");
-    }
+    ImGui::PushTextWrapPos(0.f);
+    ImGui::TextDisabled("%s", "Each foot snaps to the board by itself when its sole is near the deck. Pick a foot: the up arrow raises it off the board, the rings turn it.");
+    ImGui::PopTextWrapPos();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Your feet are always moved FROM the game's own feet, so in game they keep following the board.\nA sole within 2 cm of the deck is seated on it (the toes bend with a heel lift); from 5 cm it is free\n(the whole shoe turns, the toes stay straight); in between it goes smoothly from one to the other.\nHeld pose: the same all the time. Not held: keyed at the playhead.\nThe game stays the real test: other mods move the body too.");
     if (doc_.OldLegKeys()) {   // made before 2026-12-08: leg keys cut the feet loose from the board in game
         ImGui::PushTextWrapPos(0.f);
         ImGui::TextColored(theme::Warn, "%s", "The legs of this clip are posed by fixed keys: in game its feet do not follow the board.");
@@ -318,14 +306,12 @@ void App::InspectorClip() {
     }
     if (FeetOnBoardKind(c.states)) InspectorBoardFeet();
     {   // 2026-12-06 (owner): what a pull keeps, for the whole studio (not saved in the clip)
-        ImGui::SeparatorText("Pulling hands and feet");
+        ImGui::SeparatorText("Pulling hands");
         struct Row { const char* label; bool* value; const char* tip; };
         const Row rows[] = {
             {"Hands stay in place", &keepInPlace_, "Pulling an elbow or a shoulder, the hand does not move.\nOff: the hand follows."},
             {"Hands keep their orientation", &keepHand_, "A pulled arm leaves the hand turned as it was.\nOff: the hand follows the forearm."},
-            {"Feet stay in place", &footInPlace_, "Pulling a knee, the foot does not move.\nOff: the foot follows."},
-            {"Feet keep their orientation", &keepFoot_, "A pulled leg leaves the foot turned as it was.\nOff: the foot follows the shin."},
-            {"Lock knee", &lockKnee_, "Moving a foot, its knee stays where it is. The ankle can then only be one shin\nfrom the knee: a free foot moves on a ball around it, a foot on the board on a circle\nof the deck. Elsewhere it stops at the nearest point. The leg never bends backwards.\nOff: the knee follows the foot, as usual. Moving the pelvis still moves the knee."}};
+            {"Lock knee", &lockKnee_, "Moving a foot, its knee stays where it is. The ankle can then only be one shin\nfrom the knee: a foot on the board moves on a circle of the deck. Elsewhere it stops\nat the nearest point. The leg never bends backwards.\nOff: the knee follows the foot, as usual. Moving the pelvis still moves the knee."}};
         for (const Row& r : rows) {
             ImGui::Checkbox(r.label, r.value);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r.tip);

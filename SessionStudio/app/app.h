@@ -264,7 +264,6 @@ private:
     bool autoKey_ = true;                 // P6: a key is set as soon as a gesture ends
     bool autoKeyFailed_ = false;          // the last automatic key could not be set (no retry until a new change)
     bool dragCheckpointed_ = false;
-    int boardDragSide_ = -1;   // 2026-12-07: the foot a board slide / turn gesture moved (settled into leg keys at release)
     int camDrag_ = -1;
     float t_ = 0.f;
     bool playing_ = false;
@@ -273,7 +272,6 @@ private:
     int ikSeenSel_ = -2;   // the bone the tool was last chosen for (a back, neck or head bone picked gives its rings first)
     bool ikMode_ = false, keepHand_ = false /* user 2026-11-25: off by default */, keepInPlace_ = true;
     bool lockKnee_ = false;   // 2026-12-07: "Lock knee", given to the document each frame
-    bool keepFoot_ = false, footInPlace_ = true;   // 2026-12-06: the same two options for the feet, apart from the hands
     // P6 lot 2 (ideas from Skate Style): limb bar / handles, the body follows the hand, pelvis offset
     static constexpr int kLimbs = 7;   // hand L, hand R, foot L, foot R, pelvis, head, chest
     int LimbBone(int k) const;

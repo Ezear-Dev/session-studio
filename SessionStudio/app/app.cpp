@@ -597,7 +597,6 @@ void App::Frame(float dt) {
     WelcomeWindow();   // UI Phase 5
     Dialogs();
     Shortcuts();
-    doc_.SetEditTime(t_);
     AutoKey();
 }
 
