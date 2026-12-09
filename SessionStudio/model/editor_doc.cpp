@@ -485,6 +485,7 @@ void EditorDoc::SeatWeightsAt(float t, const BoardFeet& f, float w[2]) const {
     std::vector<FTr> g;
     const bool before = noFeet_;
     noFeet_ = true;
+    const TrickMarkers mk = Markers();   // a new clip has them from its recording before it is saved
     auto targets = [&](float at, float tg[2]) {   // one pose for both feet
         tg[0] = tg[1] = -1.f;
         BoardPose deck;
@@ -492,7 +493,7 @@ void EditorDoc::SeatWeightsAt(float t, const BoardFeet& f, float w[2]) const {
         ComponentPose(at, g, false);
         BoardPose real;   // 2026-12-10: the recorded (visible) board, as the player's (DeckTrust)
         float trust = BoardAt(at, real) ? DeckTrust(deck.q, real.q) : 1.f;
-        if (!TrickSeatsAt(IsTrickClip(), clip_.markers.ok, clip_.markers.land, at)) trust = 0.f;   // 2026-12-10, as the player
+        if (!TrickSeatsAt(IsTrickClip(), mk.ok, mk.land, at)) trust = 0.f;   // 2026-12-10, as the player (the markers the clip saves)
         for (int s = 0; s < 2; s++) if (side[s]) tg[s] = SeatTarget(SoleGapOverDeck(g.data(), rig_, s, deck), trust);
     };
     // 2026-12-10 (owner: Studio stuttered where the game was smooth): the replay started at t - kSeatBlendS, so its 1/60 s

@@ -176,6 +176,48 @@ bool EditorDoc::BoardSlideTo(int side, const float target[3], float t) {
     float sl[2];
     BoardPose deck;
     const BoardPose* dk = DeckFor(t, deck) ? &deck : nullptr;
+    // 2026-12-10 (owner: in a kickflip the back foot could hardly be dragged across, "as if the board were shifted"): a
+    // foot that is not seated (a trick before its landing, a foot the game lifts) slides along its own axes, as the
+    // player places it (the free pass has no deck); solved on the deck's plane instead, one direction was nearly out of
+    // reach on a board leaned 20-35 deg (-4.6 .. -2.0 cm across). Solved the player's way now
+    if (dk && w.autoSeat) {
+        BoardFeet probe = w;
+        if (!probe.Side(side)) probe.slide[side][0] = 1e-3f;   // an untouched foot: its weight as it will be once moved
+        float sw[2] = {-1.f, -1.f};
+        SeatWeightsAt(t, probe, sw);
+        if (sw[side] >= 0.f && sw[side] < 0.5f) dk = nullptr;
+    }
+    // 2026-12-10 (same report, the back foot tucked up in the air with its leg bent at 42 % stopped across the deck): a
+    // free foot slides in its sole's own plane, so it could not go where its sole faces. Its slide and its rise (along
+    // the deck's up, as the player raises it) are solved together: the foot goes where it is pulled, as far as the leg
+    // reaches
+    if (!dk && w.autoSeat && rig_.Ok()) {
+        BoardFeet flat = base;
+        flat.rise[side] = 0.f;
+        std::vector<FTr> c0;
+        feetOverride_ = &flat;
+        ComponentPose(t, c0, false);
+        feetOverride_ = nullptr;
+        const FTr& F = c0[rig_.foot[side]];
+        float a[3] = {0.f, 1.f, 0.f}, b[3] = {0.f, 0.f, 1.f}, u[3] = {0.f, 0.f, 1.f};
+        QRotVec(TrQ(F), a[0], a[1], a[2]);
+        QRotVec(TrQ(F), b[0], b[1], b[2]);
+        if (DeckFor(t, deck)) QRotVec(deck.q, u[0], u[1], u[2]);
+        const float v[3] = {target[0] - F.px, target[1] - F.py, target[2] - F.pz};
+        // v = a s0 + b s1 + u r (Cramer)
+        auto det3 = [](const float x[3], const float y[3], const float z[3]) {
+            return x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0]) + x[2] * (y[0] * z[1] - y[1] * z[0]);
+        };
+        const float D = det3(a, b, u);
+        if (std::fabs(D) > 0.2f) {   // the deck's up well off the sole's plane
+            const float s0 = det3(v, b, u) / D, s1 = det3(a, v, u) / D, r = det3(a, b, v) / D;
+            w.slide[side][0] = Tenth(std::clamp(s0, -kFootSlideMax, kFootSlideMax));
+            w.slide[side][1] = Tenth(std::clamp(s1, -kFootSlideMax, kFootSlideMax));
+            w.rise[side] = Tenth(std::clamp(r, kFootRiseMin, kFootRiseMax));
+            StoreFeet(side, t, w);
+            return true;
+        }
+    }
     FootSlideToward(cs.data(), rig_, side, target, sl, dk);
     // 2026-12-05: the snap lays the sole on the deck's surface (a roll about the middle of the sole), which moves the
     // ankle off the plain slide when the game's sole is tilted against the deck: the slide is corrected on the ankle as

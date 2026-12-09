@@ -197,7 +197,8 @@ void EditorDoc::LockedLandingPose(float t, const EditorDoc& trick, std::vector<F
     const float w = EaseSine(1.f - std::max(0.f, t) / fade);
     if (w <= 1e-4f) return;
     const Clip& tc = trick.clip_;
-    float te = tc.markers.ok ? tc.markers.ground : tc.duration;
+    const TrickMarkers tm = trick.Markers();
+    float te = tm.ok ? tm.ground : tc.duration;
     if (!(te > 0.f) || te > tc.duration) te = tc.duration;
     std::vector<FTr> seen, game;
     trick.ComponentPose(te, seen, false);

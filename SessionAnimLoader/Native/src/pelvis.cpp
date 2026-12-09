@@ -807,7 +807,11 @@ static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFe
             FootUp(cs, r, s, nullptr, up);   // 2026-12-05: on the sole's own plane (a point of the shoe's sole)
             const bool anchored = ShoeTipAnchor(cs, r, s, up, tipL);
             if (board && anchored) { ConformFoot(cs, n, r, s, *board, tipL, mid0, Fn, heelL, flat); shoe = true; }   // snapped onto the deck's surface
-            if (board && anchored && lift > 1e-3f && !freeOnTop) {
+            // 2026-12-10 (owner: a foot on its tip, heel up, slid to one edge but stopped at the deck's middle going the
+            // other way): with the automatic seating (slideOff) a slide past the outline goes on, a flat foot's as a heel-up
+            // one's; the tip was still held inside the outline here (the shoe lies across the deck: tip at the edge with
+            // the ankle near the middle) and only part of that was given back. Not held there any more (snap clips: as before)
+            if (board && anchored && lift > 1e-3f && !freeOnTop && !slideOff) {
                 // heel up: the anchor kept inside the deck's outline BEFORE the lift (the lift no longer moves it); moved
                 // there in the deck's plane, it is snapped again at its new spot (the roll: the change of slope since the
                 // pose just before that move). 2026-12-05: up to 3 passes, the snap's roll and pitch on a kick move the
@@ -874,7 +878,36 @@ static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFe
             place(lo, Fn);
         }
         SolveLeg(cs, n, r, s, F0, Fn);
-        if (pastOut) pastOut[s] = Len3(back);
+        // 2026-12-10 (owner, Manual_RGS_regular_6, heel up: "once the tip passes the middle the foot goes through the
+        // board"; measured on the drawn shoe: up to 5.2 cm inside the deck): pastOut said how far the shoe was CARRIED
+        // past the outline, and from 2 cm on the foot was lifted as in the air (about its ankle), so the toes, still over
+        // the deck, went down into it. It now says how far the WHOLE shoe is off the deck: its heel, ball and tip all past
+        // the outline (0 while one of them is still over the deck)
+        if (pastOut) {
+            float past = 0.f;
+            if (Len3(back) > 1e-3f && board && r.toe[s] >= 0) {
+                const FTr &Fp = cs[r.foot[s]], &Tp = cs[r.toe[s]];
+                float sN[3];
+                SoleNormal(Fp, cs[r.calf[s]], sN);
+                const float A[3] = {Fp.px, Fp.py, Fp.pz}, B[3] = {Tp.px, Tp.py, Tp.pz};
+                const float hh = (A[0] - B[0]) * sN[0] + (A[1] - B[1]) * sN[1] + (A[2] - B[2]) * sN[2];
+                float H[3], tip[3];
+                for (int c = 0; c < 3; c++) H[c] = A[c] - sN[c] * hh;
+                if (shoe) AnchorAt(cs, r, s, tipL, tip);
+                else for (int c = 0; c < 3; c++) tip[c] = B[c];
+                float dxb[3], dyb[3];
+                Axis(board->q, 0, dxb); Axis(board->q, 1, dyb);
+                const float halfL = 39.75f, halfW = 10.25f, flatL = halfL - halfW;
+                auto outside = [&](const float p[3]) {   // cm past the deck's rounded outline (0 over it)
+                    const float d[3] = {p[0] - board->p[0], p[1] - board->p[1], p[2] - board->p[2]};
+                    const float x = std::fabs(Dot3(d, dxb)), y = std::fabs(Dot3(d, dyb));
+                    if (x <= flatL) return std::fmax(0.f, y - halfW);
+                    return std::fmax(0.f, std::sqrt((x - flatL) * (x - flatL) + y * y) - halfW);
+                };
+                past = std::fmin(outside(H), std::fmin(outside(B), outside(tip)));
+            }
+            pastOut[s] = past;
+        }
         if (on < 0.999f) {   // on the way between free and attached
             // down the chain, each bone in its parent's frame (as Player::BlendLegsToward: blending the positions
             // themselves cuts the arcs and shortens the leg)

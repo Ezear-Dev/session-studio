@@ -9,6 +9,7 @@
 #include "../src/skeleton.h"
 #include "../../../SessionStudio/model/editor_doc.h"
 #include "../../../SessionStudio/model/ik.h"
+#include "../../../SessionStudio/model/body_model.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -458,7 +459,7 @@ TEST(feet_auto_seat_lift_roll_keep_the_foot_seated) {
     const AutoSetup a = MakeAuto();
     if (!a.ok) return;
     const int lf = a.rig.foot[0];
-    float worst = 0.f;
+    float worst = 0.f, worstFlat = 0.f;
     for (const float over : {0.f, 1.5f}) {
         const BoardPose deck = a.DeckUnder(0, over);
         for (const float lift : {-25.f, -10.f, 15.f, 40.f, 60.f})
@@ -471,10 +472,16 @@ TEST(feet_auto_seat_lift_roll_keep_the_foot_seated) {
                 BoardFeet plain = f;
                 plain.autoSeat = false;
                 ApplyBoardFeet(seated.data(), a.n, a.rig, plain, &deck);
-                worst = std::fmax(worst, Dist(autoPose[lf], seated[lf]));
+                // 2026-12-10: a heel-up tip is no longer held inside the outline with the automatic seating (it is with the
+                // snap): the foot may lie elsewhere on the deck's plane, never higher or lower (still seated)
+                float upv[3] = {0.f, 0.f, 1.f};
+                QRotVec(deck.q, upv[0], upv[1], upv[2]);
+                const float dh = (autoPose[lf].px - seated[lf].px) * upv[0] + (autoPose[lf].py - seated[lf].py) * upv[1] + (autoPose[lf].pz - seated[lf].pz) * upv[2];
+                worst = std::fmax(worst, std::fabs(dh));
+                worstFlat = std::fmax(worstFlat, Dist(autoPose[lf], seated[lf]));
             }
     }
-    std::printf("lift / roll / turn on a seated foot: worst %.4f cm from the snap\n", worst);
+    std::printf("lift / roll / turn on a seated foot: worst %.4f cm higher or lower than the snap (%.2f cm on the deck's plane)\n", worst, worstFlat);
     CHECK(worst < 0.01f);
 }
 
@@ -1235,4 +1242,177 @@ TEST(feet_convert_the_installed_landings_with_leg_keys) {
         std::printf("convert %s: old leg keys %d, converted %d (worst ankle miss %.2f cm, foot turned %.1f deg), leg keys gone %d, undo restores the file %d\n", name, (int)old, (int)ok, worst, turned, (int)gone, (int)undone);
         CHECK(ok && gone && undone);
     }
+}
+
+// 2026-12-10 (owner: a foot on its tip, heel up, slid to the deck's right edge but stopped at its middle going left): with
+// the automatic seating the heel-up tip is no longer held inside the deck's outline; dragged across 0.5 cm a frame it goes
+// on to the other edge (on the owner's recordings, skipped without them)
+TEST(feet_heel_up_foot_slides_across_the_whole_deck) {
+    const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
+    auto read = [](const std::string& path, std::string& out) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        out.clear();
+        char buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, n);
+        std::fclose(f);
+        return true;
+    };
+    std::string skel, err;
+    if (!read(dir + "_skeleton.json", skel)) return;
+    for (const char* key : {"Manual_RGS_regular", "Grind-BS_Smith_RGS_regular"}) {
+        FigureVariant v;
+        if (!ParseFigureKey(key, v)) continue;
+        std::string fig;
+        EditorDoc base;
+        if (!read(dir + "_figures/" + std::string(key) + ".json", fig) || !base.LoadSkeleton(skel, err) || !base.LoadFigure(fig, v, err)) continue;
+        base.NewClip(v);
+        const float t = base.IsHold() ? base.HeldViewTime() : 0.f;
+        const PelvisRig rig = BuildPelvisRig(base.skeleton().names, base.skeleton().parents.data(), base.BoneCount());
+        for (int side = 0; side < 2; side++)
+        for (float lift : {0.f, 25.f}) {
+            EditorDoc d = base;
+            if (lift > 0.f) d.BoardFootLiftBy(side, lift, t);
+            BoardPose deck;
+            if (!d.DeckFor(t, deck)) continue;
+            float dy[3] = {0.f, 1.f, 0.f};
+            QRotVec(deck.q, dy[0], dy[1], dy[2]);
+            const int ft = rig.foot[side];
+            auto across = [&](const std::vector<FTr>& p) { return (p[ft].px - deck.p[0]) * dy[0] + (p[ft].py - deck.p[1]) * dy[1] + (p[ft].pz - deck.p[2]) * dy[2]; };
+            std::vector<FTr> p;
+            d.ComponentPose(t, p, false);
+            const float y0 = across(p);
+            float minY = y0, maxY = y0, stuckAt = 1e9f;
+            for (int dir2 = -1; dir2 <= 1; dir2 += 2) {
+                EditorDoc e = d;
+                e.ComponentPose(t, p, false);
+                float last = across(p);
+                for (int i = 0; i < 60; i++) {   // the arrow dragged 0.5 cm a frame
+                    e.ComponentPose(t, p, false);
+                    const float tg[3] = {p[ft].px + dy[0] * 0.5f * dir2, p[ft].py + dy[1] * 0.5f * dir2, p[ft].pz + dy[2] * 0.5f * dir2};
+                    e.BoardFootTo(side, tg, t);
+                    e.ComponentPose(t, p, false);
+                    const float y = across(p);
+                    if (std::fabs(y - last) < 0.05f && stuckAt > 1e8f) stuckAt = y;
+                    last = y;
+                    minY = std::fmin(minY, y); maxY = std::fmax(maxY, y);
+                }
+            }
+            const BoardFeet f = d.FeetAt(t);
+            std::printf("heel-up %s %c lift %2.0f: starts at %.1f cm across the deck, dragged to %.1f .. %.1f (first stop at %.1f)\n", key, side ? 'R' : 'L', f.lift[side], y0, minY, maxY, stuckAt > 1e8f ? 99.f : stuckAt);
+            if (lift > 0.f && std::string(key) == "Manual_RGS_regular") CHECK(maxY > 8.f);   // over the middle to the far edge (stopped near -5 before)
+        }
+    }
+}
+
+// 2026-12-10 (owner: in a kickflip the foot could not be dragged across the whole board, "as if the board under the feet
+// were shifted from the one drawn"). The board drawn and the deck the feet use are the same; a trick's foot before its
+// landing is free, and Studio solved the drag on the deck's plane (a direction nearly out of reach on a leaned board),
+// then a free foot could only slide in its sole's plane. Now solved the player's way, the slide and the rise together:
+// the back foot tucked up at 0.4 s goes across until the leg is straight or the foot meets the hip (recording only, a new
+// clip; skipped without it)
+TEST(feet_free_foot_dragged_across_goes_as_far_as_the_leg) {
+    const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
+    auto read = [](const std::string& path, std::string& out) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        out.clear();
+        char buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, n);
+        std::fclose(f);
+        return true;
+    };
+    std::string skel, fig, err;
+    FigureVariant v;
+    if (!read(dir + "_skeleton.json", skel) || !read(dir + "_figures/KickFlip_RGS_regular.json", fig) || !ParseFigureKey("KickFlip_RGS_regular", v)) return;
+    EditorDoc base;
+    if (!base.LoadSkeleton(skel, err) || !base.LoadFigure(fig, v, err)) return;
+    base.NewClip(v);
+    const PelvisRig rig = BuildPelvisRig(base.skeleton().names, base.skeleton().parents.data(), base.BoneCount());
+    const float t = 0.4f;
+    const int side = 1, ft = rig.foot[side];
+    BoardPose deck;
+    if (!base.BoardAt(t, deck) || !(t < base.Markers().land)) return;
+    float dy[3] = {0.f, 1.f, 0.f};
+    QRotVec(deck.q, dy[0], dy[1], dy[2]);
+    auto across = [&](const std::vector<FTr>& p) { return (p[ft].px - deck.p[0]) * dy[0] + (p[ft].py - deck.p[1]) * dy[1] + (p[ft].pz - deck.p[2]) * dy[2]; };
+    std::vector<FTr> p;
+    base.ComponentPose(t, p, false);
+    const float y0 = across(p);
+    float lo = y0, hi = y0;
+    for (int dir2 = -1; dir2 <= 1; dir2 += 2) {
+        EditorDoc e = base;
+        for (int i = 0; i < 40; i++) {   // the arrow dragged 0.5 cm a frame
+            e.ComponentPose(t, p, false);
+            const float tg[3] = {p[ft].px + dy[0] * 0.5f * dir2, p[ft].py + dy[1] * 0.5f * dir2, p[ft].pz + dy[2] * 0.5f * dir2};
+            e.BoardFootTo(side, tg, t);
+            e.ComponentPose(t, p, false);
+            lo = std::fmin(lo, across(p)); hi = std::fmax(hi, across(p));
+        }
+    }
+    std::printf("kickflip back foot at 0.4 s dragged across the deck: from %.1f to %.1f .. %.1f cm (the deck's edges at +-10.25)\n", y0, lo, hi);
+    CHECK(lo < y0 - 15.f && hi > y0 + 7.f);   // it stopped at -4.9 .. 6.9 with the leg bent (42 %)
+}
+
+// 2026-12-10 (owner, Manual_RGS_regular_6, left foot heel up 21 deg: "once the tip passes the middle of the deck the foot
+// goes through the board"). Measured on the drawn shoe (body.glb): up to 5.2 cm inside the deck. A shoe carried past the
+// outline counted as off the deck from 2 cm of carry and was lifted as in the air (about the ankle), so its toes, still
+// over the deck, went down into it. It is only off the deck once its heel, ball and tip all are. On the recording (a new
+// manual, the pose of the report) the shoe stays on the surface all along the gesture (skipped without the files)
+TEST(feet_heel_up_foot_slid_toward_its_heel_edge_never_goes_into_the_deck) {
+    const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
+    auto read = [](const std::string& path, std::string& out) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        out.clear();
+        char buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, n);
+        std::fclose(f);
+        return true;
+    };
+    std::string skel, fig, glb, err;
+    FigureVariant v;
+    if (!read(dir + "_skeleton.json", skel) || !read(dir + "_figures/Manual_RGS_regular.json", fig) || !ParseFigureKey("Manual_RGS_regular", v)) return;
+    if (!read("C:/Users/Ezear/Documents/My Workspace/Session_mods/SessionStudio/dist/body.glb", glb)) return;
+    EditorDoc d;
+    if (!d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return;
+    d.NewClip(v);
+    d.clip().hold = false;
+    BodyModel bm; BodyRig br;
+    if (!LoadBodyModel(glb, bm, err) || !BindBodyModel(bm, d.skeleton(), br, err)) return;
+    const float t = 1.5f;
+    const PelvisRig rig = BuildPelvisRig(d.skeleton().names, d.skeleton().parents.data(), d.BoneCount());
+    BoardPose deck;
+    if (!d.DeckFor(t, deck)) return;
+    float dx[3] = {1, 0, 0}, dy[3] = {0, 1, 0}, up[3] = {0, 0, 1};
+    QRotVec(deck.q, dx[0], dx[1], dx[2]); QRotVec(deck.q, dy[0], dy[1], dy[2]); QRotVec(deck.q, up[0], up[1], up[2]);
+    auto halfWidth = [](float x) { const float ax = std::fabs(x), flat = 39.75f - 10.25f; if (ax <= flat) return 10.25f; const float dd = ax - flat; return dd >= 10.25f ? -1.f : std::sqrt(10.25f * 10.25f - dd * dd); };
+    float worst = 99.f, prevToe = 1e9f, worstStep = 0.f;
+    for (float s0 = -2.5f; s0 >= -12.01f; s0 -= 0.5f) {
+        d.clip().boardFeet.slide[0][0] = s0;
+        d.clip().boardFeet.slide[0][1] = -5.2f;
+        d.clip().boardFeet.lift[0] = 21.1f;
+        std::vector<FTr> p;
+        d.ComponentPose(t, p, false);
+        Mesh mesh;
+        SkinBodyModel(bm, br, p, {}, mesh);
+        for (size_t tri = 0; tri < mesh.triBone.size(); tri++) {
+            const int b = mesh.triBone[tri];
+            if (b != rig.foot[0] && b != rig.toe[0]) continue;
+            for (int c = 0; c < 3; c++) {
+                const MeshVertex& mv = mesh.verts[mesh.idx[tri * 3 + c]];
+                const float r[3] = {mv.pos[0] - deck.p[0], mv.pos[1] - deck.p[1], mv.pos[2] - deck.p[2]};
+                const float x = r[0] * dx[0] + r[1] * dx[1] + r[2] * dx[2], y = r[0] * dy[0] + r[1] * dy[1] + r[2] * dy[2], z = r[0] * up[0] + r[1] * up[1] + r[2] * up[2];
+                if (std::fabs(y) > halfWidth(x)) continue;
+                worst = std::fmin(worst, z - (kDeckTopOverFlipper + DeckKick(x)));
+            }
+        }
+        const FTr& T = p[rig.toe[0]];
+        const float toeY = (T.px - deck.p[0]) * dy[0] + (T.py - deck.p[1]) * dy[1] + (T.pz - deck.p[2]) * dy[2];
+        if (prevToe < 1e8f) worstStep = std::fmax(worstStep, std::fabs(toeY - prevToe));
+        prevToe = toeY;
+    }
+    std::printf("heel-up foot slid toward its heel's edge: the drawn shoe at most %.2f cm into the deck, toe step at most %.2f cm per 0.5 cm of slide\n", -worst, worstStep);
+    CHECK(worst > -0.5f);        // was 5.2 cm inside
+    CHECK(worstStep < 1.5f);     // went 1.45 cm per 0.5 cm (2.9 per cm) once carried
 }
