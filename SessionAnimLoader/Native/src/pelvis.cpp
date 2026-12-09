@@ -671,6 +671,52 @@ bool ApplyPelvisRotation(FTr* cs, int n, const PelvisRig& r, const float rot[3])
     return true;
 }
 
+// 2026-12-10 (owner, Manual_8: a foot across the tail rolled -32 floated 0.5-2 cm; two tries): measured against the
+// surface's TANGENT PLANE under the sole's middle (the plane ConformFoot lays the sole on), not the surface under each
+// edge: on a kick a flat sole dips into the curved surface without any roll (-2.2 cm on Manual_8), and raising the shoe
+// for that floated it. Only the edge points over the deck's outline count (one past its side touches nothing).
+float SoleEdgeOverDeck(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b) {
+    if (!cs || r.toe[s] < 0) return 0.f;
+    const FTr &F = cs[r.foot[s]], &T = cs[r.toe[s]];
+    float sN[3];
+    SoleNormal(F, cs[r.calf[s]], sN);
+    const float A[3] = {F.px, F.py, F.pz}, B[3] = {T.px, T.py, T.pz};
+    const float hh = (A[0] - B[0]) * sN[0] + (A[1] - B[1]) * sN[1] + (A[2] - B[2]) * sN[2];
+    float H[3], fw[3];   // the heel's sole point under the ankle, at the toe bone's level; forward along the sole
+    for (int c = 0; c < 3; c++) { H[c] = A[c] - sN[c] * hh; fw[c] = B[c] - H[c]; }
+    float lat[3] = {sN[1] * fw[2] - sN[2] * fw[1], sN[2] * fw[0] - sN[0] * fw[2], sN[0] * fw[1] - sN[1] * fw[0]};
+    const float ll = Len3(lat);
+    if (!(ll > 1e-3f)) return 0.f;
+    for (float& x : lat) x /= ll;
+    float dx[3], dy[3], up[3];
+    Axis(b.q, 0, dx);
+    Axis(b.q, 1, dy);
+    Axis(b.q, 2, up);
+    float m[3];
+    SoleMid(F, T, cs[r.calf[s]], m);
+    const float dm[3] = {m[0] - b.p[0], m[1] - b.p[1], m[2] - b.p[2]};
+    const float xm = Dot3(dm, dx), ym = Dot3(dm, dy), ks = DeckKickSlope(xm);
+    float n[3] = {up[0] - dx[0] * ks, up[1] - dx[1] * ks, up[2] - dx[2] * ks};   // the surface's normal there
+    const float nl = Len3(n);
+    for (float& x : n) x /= nl;
+    const float zs = kDeckTopOverFlipper + DeckKick(xm);
+    const float S[3] = {b.p[0] + dx[0] * xm + dy[0] * ym + up[0] * zs, b.p[1] + dx[1] * xm + dy[1] * ym + up[1] * zs,
+                        b.p[2] + dx[2] * xm + dy[2] * ym + up[2] * zs};
+    const float halfL = kDeckFootHalfLength + 8.f, halfW = kDeckFootHalfWidth, flatL = halfL - halfW;
+    float low = 1e9f;
+    for (int k = 0; k < 4; k++) {
+        const float* P = k < 2 ? B : H;
+        const float w = (k < 2 ? kShoeHalfWidth : kShoeHeelHalfWidth) * (k % 2 ? 1.f : -1.f);
+        const float e[3] = {P[0] + lat[0] * w, P[1] + lat[1] * w, P[2] + lat[2] * w};
+        const float d[3] = {e[0] - b.p[0], e[1] - b.p[1], e[2] - b.p[2]};
+        const float ax = std::fabs(Dot3(d, dx)), ay = std::fabs(Dot3(d, dy));
+        const bool over = ax <= flatL ? ay <= halfW : (ax - flatL) * (ax - flatL) + ay * ay <= halfW * halfW;
+        const float de[3] = {e[0] - S[0], e[1] - S[1], e[2] - S[2]};
+        if (over) low = std::fmin(low, Dot3(de, n));
+    }
+    return low < 1e8f ? low : 0.f;   // no edge over the deck: nothing to raise
+}
+
 // riseUp (the automatic seating): the rise goes along it (the deck's up), also on the deck (seated first, then raised;
 // never into the deck); null: along the game's sole normal, and only without a deck (as before)
 // freeOnTop (with board and riseUp): seated without its lift and roll, raised, then rolled and lifted as in the air
@@ -833,6 +879,16 @@ static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFe
                 const float d = TipHeelUpDrop(lift);
                 for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px -= bu[0] * d; cs[i].py -= bu[1] * d; cs[i].pz -= bu[2] * d; }
                 for (int c = 0; c < 3; c++) Fn[c] -= bu[c] * d;
+            }
+            if (board && anchored && !freeOnTop && r.toe[s] >= 0) {   // 2026-12-10: rolled past 8 deg, on its edge (pelvis.h)
+                const float w = RollEdgeWeight(roll);
+                const float d = w > 0.f ? -SoleEdgeOverDeck(cs, r, s, *board) * w : 0.f;
+                if (d > 0.f) {
+                    float bu[3];
+                    Axis(board->q, 2, bu);
+                    for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px += bu[0] * d; cs[i].py += bu[1] * d; cs[i].pz += bu[2] * d; }
+                    for (int c = 0; c < 3; c++) Fn[c] += bu[c] * d;
+                }
             }
             if (rise != 0.f && board) {   // seated, then the whole shoe raised as it is (the automatic seating)
                 for (int c = 0; c < 3; c++) Fn[c] += riseDir[c] * rise;

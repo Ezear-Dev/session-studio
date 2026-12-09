@@ -30,7 +30,8 @@ struct BodyModel {
 
 // The skinned mesh of a .glb file given as bytes, converted to UE axes and cm. All its primitives are joined; see-through
 // ones (alphaMode BLEND) are left out, a single colour would make them opaque. false + err: not a usable file.
-bool LoadBodyModel(const std::string& bytes, BodyModel& out, std::string& err);
+// colour: a part's colour from its material's name (nullptr: the body's words above; the board has its own, board_mesh.h).
+bool LoadBodyModel(const std::string& bytes, BodyModel& out, std::string& err, uint32_t (*colour)(const std::string&) = nullptr);
 
 struct BodyRig {
     std::vector<int> bone;        // skeleton bone of each joint (-1: a joint no vertex uses and the skeleton lacks)

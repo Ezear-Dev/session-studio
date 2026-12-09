@@ -70,6 +70,9 @@ int App::SelfTest(std::string& report) {
     report += "body model: " + (bodyFileRig_.ok ? "body.glb, " + std::to_string(bodyFile_.verts.size()) + " vertices, " + std::to_string(bodyFile_.idx.size() / 3) + " triangles"
                                 : !bodyFileErr_.empty() ? "body.glb NOT USED (" + bodyFileErr_ + "), built-in mannequin"
                                 : std::string("built-in mannequin (no body.glb next to the editor)")) + "\n";
+    report += "board model: " + (boardFile_.ok ? "board.glb, " + std::to_string(boardFile_.verts.size()) + " vertices, " + std::to_string(boardFile_.idx.size() / 3) + " triangles"
+                                 : !boardFileErr_.empty() ? "board.glb NOT USED (" + boardFileErr_ + "), drawn board"
+                                 : std::string("drawn board (no board.glb next to the editor)")) + "\n";
     return skeletonOk_ ? 0 : 2;
 }
 
@@ -643,6 +646,16 @@ void App::LoadBodyFile() {
         else if (!ReadFileText(path, bytes)) bodyFileErr_ = "the file cannot be opened";
         else if (!LoadBodyModel(bytes, bodyFile_, bodyFileErr_)) bodyFile_ = BodyModel{};
         else bodyFileErr_.clear();
+    }
+    if (!boardFileRead_) {
+        boardFileRead_ = true;
+        const std::wstring path = exeDir_ + L"board.glb";
+        std::string bytes;
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) boardFileErr_.clear();
+        else if (!ReadFileText(path, bytes)) boardFileErr_ = "the file cannot be opened";
+        else if (!LoadBoardModel(bytes, boardFile_, boardFileErr_)) boardFile_ = BoardModel{};
+        else boardFileErr_.clear();
+        if (!boardFileErr_.empty()) Status("board.glb not used (" + boardFileErr_ + "): drawn board shown");
     }
     bodyFileRig_ = BodyRig{};
     if (!bodyFile_.idx.empty()) {   // matched again each time: the skeleton may have changed

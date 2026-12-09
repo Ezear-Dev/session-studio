@@ -659,7 +659,7 @@ TEST(feet_auto_seat_rise_down_stops_on_the_deck) {
     CHECK(g0 > 50.f);   // measured (not "off the deck")
     deck.p[2] += g0 - 8.f;   // the game's sole 8 cm over the deck: free
     CHECK_NEAR(SoleGapOverDeck(base.data(), rig, 0, deck), 8.0, 1e-3);
-    for (const float rise : {-3.f, -10.f}) {
+    for (const float rise : {-3.f, -10.f, -25.f}) {
         BoardFeet f;
         f.autoSeat = true;
         f.rise[0] = rise;
@@ -1416,4 +1416,48 @@ TEST(feet_heel_up_foot_slid_toward_its_heel_edge_never_goes_into_the_deck) {
     std::printf("heel-up foot slid toward its heel's edge: the drawn shoe at most %.2f cm into the deck, toe step at most %.2f cm per 0.5 cm of slide\n", -worst, worstStep);
     CHECK(worst > -0.5f);        // was 5.2 cm inside
     CHECK(worstStep < 1.5f);     // went 1.45 cm per 0.5 cm (2.9 per cm) once carried
+}
+
+
+// 2026-12-10 (owner: more roll for a foot on the deck): a seated foot rolls up to 30 deg, riding on its edge: the
+// lowest point of its sole's edges is on the deck's surface (never into it, never floating), and 8 deg plays as before
+TEST(feet_seated_roll_rides_on_the_edge) {
+    const AutoSetup a = MakeAuto();
+    if (!a.ok) return;
+    const BoardPose deck = a.DeckUnder(0, 0.5f);
+    const int lf = a.rig.foot[0];
+    std::printf("seated roll: seat target %.2f\n", SeatTarget(SoleGapOverDeck(a.base.data(), a.rig, 0, deck)));
+    auto pose = [&](float roll, bool autoSeat) {
+        BoardFeet f;
+        f.autoSeat = autoSeat;
+        f.placed[0] = true;
+        f.roll[0] = roll;
+        std::vector<FTr> cs = a.base;
+        ApplyBoardFeet(cs.data(), a.n, a.rig, f, &deck);
+        return cs;
+    };
+    auto deg = [](Quat x, Quat y) { return 2.f * std::acos(std::fmin(1.f, std::fabs(QDot(x, y)))) * 57.29578f; };
+    const auto p0 = pose(0.f, false), p8 = pose(8.f, false), p30 = pose(30.f, false), pm30 = pose(-30.f, false), p60 = pose(60.f, false);
+    const float e0 = SoleEdgeOverDeck(p0.data(), a.rig, 0, deck), e8 = SoleEdgeOverDeck(p8.data(), a.rig, 0, deck);
+    const float e30 = SoleEdgeOverDeck(p30.data(), a.rig, 0, deck), em30 = SoleEdgeOverDeck(pm30.data(), a.rig, 0, deck);
+    std::printf("seated roll: lowest sole edge %+.2f (0 deg) %+.2f (8) %+.2f (30) %+.2f (-30) cm over the deck; foot turned %.1f / %.1f deg\n",
+                e0, e8, e30, em30, deg(TrQ(p0[lf]), TrQ(p30[lf])), deg(TrQ(p0[lf]), TrQ(pm30[lf])));
+    CHECK(deg(TrQ(p0[lf]), TrQ(p30[lf])) > 25.f && deg(TrQ(p0[lf]), TrQ(pm30[lf])) > 25.f);   // it really rolls that far
+    CHECK(std::fabs(e30) < 0.05f && std::fabs(em30) < 0.05f);                                  // on its edge, on the deck
+    std::printf("seated roll 60 vs 30: %.4f deg, %.4f cm\n", deg(TrQ(p30[lf]), TrQ(p60[lf])), Dist(p30[lf], p60[lf]));
+    CHECK(deg(TrQ(p30[lf]), TrQ(p60[lf])) < 0.1f && Dist(p30[lf], p60[lf]) < 0.01f);           // held at 30 on the deck (acos noise)
+    CHECK(RollEdgeWeight(8.f) == 0.f && RollEdgeWeight(-12.f) == 1.f && RollEdgeWeight(10.f) == 0.5f);
+    // the automatic seating (FeetFollowGame kinds) gives the same seated foot
+    const auto q30 = pose(30.f, true);
+    std::printf("seated roll, automatic seating: lowest edge %+.2f cm, %.3f cm from the plain snap\n", SoleEdgeOverDeck(q30.data(), a.rig, 0, deck), Dist(q30[lf], p30[lf]));
+}
+
+// 2026-12-10 (owner, KickFlip_7): a foot may be lowered down to -25 cm (was -10); a clip with -25 loads, -26 is refused
+TEST(feet_rise_goes_down_to_25_cm) {
+    CHECK(kFootRiseMin == -25.f);
+    std::string err;
+    Clip ok, bad;
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"x","trigger":{"states":["Manual"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"rise":-25}}})", "x", ok, err));
+    CHECK(ok.boardFeet.rise[0] == -25.f);
+    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"x","trigger":{"states":["Manual"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"rise":-26}}})", "x", bad, err));
 }

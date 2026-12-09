@@ -2,6 +2,7 @@
 // feet stay where they were: each leg is re-solved with a two-bone IK (bone lengths kept, the knee keeps its side,
 // the foot keeps its orientation). Shared by the player (in game) and the editor (preview), so both show the same.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -76,8 +77,23 @@ struct BoardFeet {
 // 2026-12-08 (owner, in Studio: dragging a board foot out, the leg stopped with the knee still bent 70-85 deg): the slide
 // went up to 30 cm from the game's foot; it now goes as far as the leg reaches (ApplyBoardFeet shortens a slide the leg
 // cannot reach). No published mod reads boardFeet yet (it came with v0.32).
-constexpr float kKneeOutMax = 60.f, kFootSlideMax = 80.f, kFootTurnMax = 90.f, kHeelLiftMax = 60.f, kTipLiftMax = 40.f, kFootRollMax = 8.f;
-constexpr float kFootRiseMin = -10.f, kFootRiseMax = 40.f;   // cm, BoardFeet::rise
+// 2026-12-10 (owner: more roll for a foot on the deck): a seated foot rolls up to kFootRollMax (was 8); past
+// kFootRollFlatMax the shoe rides on its edge: raised along the deck's up until the lowest of its sole's edge points
+// over the deck (under the ball and under the heel, kShoe*HalfWidth to each side) is on the surface's tangent plane under
+// the sole's middle (SoleEdgeOverDeck), in full from kFootRollFlatMax + kRollEdgeRamp (clips at 8 deg or less play
+// exactly as before). Half widths measured on body.glb: under the ball 5.6 / 5.9 cm, about 8 cm behind it 4.4 / 4.8.
+constexpr float kKneeOutMax = 60.f, kFootSlideMax = 80.f, kFootTurnMax = 90.f, kHeelLiftMax = 60.f, kTipLiftMax = 40.f, kFootRollMax = 30.f;
+constexpr float kFootRollFlatMax = 8.f, kRollEdgeRamp = 4.f, kShoeHalfWidth = 5.5f, kShoeHeelHalfWidth = 4.5f;
+inline float RollEdgeWeight(float rollDeg) {
+    const float a = rollDeg < 0.f ? -rollDeg : rollDeg;
+    return a <= kFootRollFlatMax ? 0.f : a >= kFootRollFlatMax + kRollEdgeRamp ? 1.f : (a - kFootRollFlatMax) / kRollEdgeRamp;
+}
+// the lowest of the sole's four edge points (ball and heel, each side) over the deck surface's tangent plane under the
+// sole's middle (cm); only the points over the deck's outline count (0 when none is)
+float SoleEdgeOverDeck(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b);
+// 2026-12-10 (owner, KickFlip_7: the right foot stopped at -10 with room left under it during the flip): -10 -> -25.
+// Over the deck a lowered foot still stops on its surface. Older mods refuse a clip with a rise under -10.
+constexpr float kFootRiseMin = -25.f, kFootRiseMax = 40.f;   // cm, BoardFeet::rise
 // 2026-12-08 (owner: with the snap off the foot could no longer be turned on its length): the roll of a foot NOT seated on
 // the deck (no deck: "Feet snap the board" off) may go this far; a seated sole keeps kFootRollMax
 constexpr float kFootRollFreeMax = 90.f;

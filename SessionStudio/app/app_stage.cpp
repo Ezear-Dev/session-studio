@@ -495,12 +495,17 @@ void App::ViewPanel() {
         if (doc_.HasFigure() && brig_.ok) {
             if (doc_.HasRealBoard()) {
                 BoardPose bp;
-                if (showRealBoard_ && (landLockedHere ? doc_.OriginBoard(t_, bp) : doc_.BoardAt(t_, bp)) && BuildRealBoardMesh(bp, brig_.deck, board_))
+                if (showRealBoard_ && (landLockedHere ? doc_.OriginBoard(t_, bp) : doc_.BoardAt(t_, bp)) &&
+                    (boardFile_.ok ? PlaceBoardModel(boardFile_, bp, brig_.deck, board_) : BuildRealBoardMesh(bp, brig_.deck, board_)))
                     meshes.push_back(&board_);
             } else if (showBoard_) {
                 float tmp[3];
                 const bool recorded = doc_.OriginPos(brig_.deck, t_, tmp);   // old figures: rotations only (set on its wheels)
-                if (BuildBoardMesh(brig_, csV, recorded, board_)) meshes.push_back(&board_);
+                // the skeleton's deck bone stands for the model's Flipper bone (5.3 / 5.23 cm over the ground at rest)
+                const bool drawn = boardFile_.ok && brig_.deck < (int)csV.size()
+                                       ? PlaceBoardModel(boardFile_, csV[(size_t)brig_.deck], !recorded, brig_.deck, board_)
+                                       : BuildBoardMesh(brig_, csV, recorded, board_);
+                if (drawn) meshes.push_back(&board_);
             }
         }
         if (bodyView_ && (bodyFileRig_.ok || mrig_.ok)) {
@@ -753,7 +758,7 @@ void App::ViewPanel() {
                         const BoardFeet shown = doc_.FeetAt(t_);
                         char msg[80];
                         if (rollLock_ == 3) snprintf(msg, sizeof(msg), "heel up / toes up: %.0f deg", shown.lift[side]);
-                        else snprintf(msg, sizeof(msg), rollLock_ == 2 ? (riseMode ? "roll on its length: %.0f deg (at most 90)" : "roll on the edge: %.0f deg (at most 8)") : "turn flat: %.0f deg", rollLock_ == 2 ? shown.roll[side] : shown.turn[side]);
+                        else snprintf(msg, sizeof(msg), rollLock_ == 2 ? (riseMode ? "roll on its length: %.0f deg (at most 90)" : "roll on the edge: %.0f deg (at most 30)") : "turn flat: %.0f deg", rollLock_ == 2 ? shown.roll[side] : shown.turn[side]);
                         if (status_ != msg) Status(msg);
                     }
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2] && riseMode) {

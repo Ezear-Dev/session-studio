@@ -123,7 +123,7 @@ bool Usable(const FTr& t) {
 }
 } // namespace
 
-bool LoadBodyModel(const std::string& bytes, BodyModel& out, std::string& err) {
+bool LoadBodyModel(const std::string& bytes, BodyModel& out, std::string& err, uint32_t (*colour)(const std::string&)) {
     out = BodyModel{};
     Glb g;
     if (!Open(bytes, g, err)) return false;
@@ -161,7 +161,8 @@ bool LoadBodyModel(const std::string& bytes, BodyModel& out, std::string& err) {
         const long long mat = Int(p, "material");
         const JValue* material = mat < 0 || mat > 100000 ? nullptr : Item(g.json.get("materials"), (int)mat);
         if (material && Str(material->get("alphaMode")) == "BLEND") continue;
-        const uint32_t part = PartColour(material ? Str(material->get("name")) : std::string());
+        const std::string matName = material ? Str(material->get("name")) : std::string();
+        const uint32_t part = colour ? colour(matName) : PartColour(matName);
         const JValue* at = p.get("attributes");
         View pos, nrm, jn, wt, ix;
         if (!at || !Access(g, Int(*at, "POSITION"), "VEC3", pos) || !Access(g, Int(*at, "NORMAL"), "VEC3", nrm) ||

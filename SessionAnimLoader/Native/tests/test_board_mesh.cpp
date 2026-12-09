@@ -151,3 +151,57 @@ TEST(board_and_shoes_on_the_real_figures) {
         }
     }
 }
+
+// 2026-12-09 (owner: the Studio's board did not quite match the game's): the game's own board model, board.glb next to
+// the editor (exported from SKXX_SkelMesh_Full; skipped without it). Measured on it: deck from -40.1 to +41.3 cm, 20.6 wide,
+// grip 3.4 cm over the Flipper bone in the middle, wheels' bottoms 5.4 under it.
+TEST(board_model_from_the_game_file) {
+    std::string bytes, err;
+    {
+        std::string here = __FILE__;
+        for (char& ch : here) if (ch == '\\') ch = '/';
+        const size_t at = here.find("SessionAnimLoader/Native/tests/");
+        if (at == std::string::npos) return;
+        FILE* f = fopen((here.substr(0, at) + "SessionStudio/dist/board.glb").c_str(), "rb");
+        if (!f) return;
+        char buf[65536]; size_t k;
+        while ((k = fread(buf, 1, sizeof(buf), f)) > 0) bytes.append(buf, k);
+        fclose(f);
+    }
+    BoardModel b;
+    CHECK(LoadBoardModel(bytes, b, err));
+    if (!b.ok) return;
+    float xmin = 1e9f, xmax = -1e9f, ymax = 0.f, gripMid = -1e9f, wheelLow = 1e9f;
+    for (size_t i = 0; i < b.verts.size(); i++) {
+        const MeshVertex& v = b.verts[i];
+        if (v.rgba == kBoardGrip || v.rgba == kBoardWood || v.rgba == kBoardUnder) {
+            xmin = std::min(xmin, v.pos[0]); xmax = std::max(xmax, v.pos[0]); ymax = std::max(ymax, std::fabs(v.pos[1]));
+        }
+        if (v.rgba == kBoardGrip && std::fabs(v.pos[0]) < 12.f && std::fabs(v.pos[1]) < 2.5f) gripMid = std::max(gripMid, v.pos[2]);
+        if (b.wheel[i]) wheelLow = std::min(wheelLow, v.pos[2]);
+    }
+    std::printf("board.glb: %zu vertices, deck x %.2f..%.2f, half width %.2f, grip middle %+.2f, wheels' bottom %+.2f\n",
+                b.verts.size(), xmin, xmax, ymax, gripMid, wheelLow);
+    CHECK_NEAR(xmin, -40.13, 0.1);
+    CHECK_NEAR(xmax, 41.32, 0.1);
+    CHECK_NEAR(ymax, 10.28, 0.1);
+    CHECK_NEAR(gripMid, 3.45, 0.15);
+    CHECK_NEAR(wheelLow, -5.41, 0.1);
+    // placed: a recorded board turned upside down (half a kickflip) has its grip under the Flipper
+    BoardPose bp;
+    bp.p[0] = 5.f; bp.p[1] = -3.f; bp.p[2] = 7.f;
+    bp.q = Quat{1.f, 0.f, 0.f, 0.f};
+    Mesh m;
+    CHECK(PlaceBoardModel(b, bp, 7, m) && m.idx.size() == b.idx.size() && m.triBone.size() == m.idx.size() / 3 && m.triBone[0] == 7);
+    float nz, c[3], zmin;
+    CHECK(Stat(m, kBoardGrip, nz, c, zmin) && c[2] < 7.f - 2.f && nz < -0.5f);
+    // an old figure (no positions): set on its lowest wheel
+    FTr deck{0, 0, 0, 1, 0, 0, 30.f, 0, 1, 1, 1, 0};
+    CHECK(PlaceBoardModel(b, deck, true, 1, m));
+    float low = 1e9f;
+    for (size_t i = 0; i < m.verts.size(); i++) if (b.wheel[i]) low = std::min(low, m.verts[i].pos[2]);
+    CHECK_NEAR(low, 0.0, 0.01);
+    // a file without the board's Flipper bone is refused
+    BoardModel none;
+    CHECK(!LoadBoardModel(std::string("not a glb"), none, err) && !none.ok);
+}

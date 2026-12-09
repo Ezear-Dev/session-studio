@@ -210,3 +210,70 @@ bool BuildBoardMesh(const BoardRig& r, const std::vector<FTr>& cs, bool position
         for (float f : v.pos) if (!std::isfinite(f)) { out.Clear(); return false; }
     return true;
 }
+
+// ---- the game's own board model (board.glb), see board_mesh.h
+uint32_t BoardPartColour(const std::string& material) {
+    std::string n = material;
+    for (char& c : n) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    auto has = [&](const char* w) { return n.find(w) != std::string::npos; };
+    if (has("wheel")) return kBoardWheel;
+    if (has("_gt_") || has("corps") || has("wood top")) return kBoardGrip;      // grip tape (top)
+    if (has("_dg_") || has("graphic")) return kBoardUnder;                      // deck graphic (bottom)
+    if (has("deck_default_clean_d_mat_2")) return kBoardMetal;                  // the bolt heads on the grip
+    if (has("deck")) return kBoardWood;                                         // the deck's wood (edges, layers)
+    return kBoardMetal;                                                         // hangers, base plates, bushings, bearings
+}
+
+bool LoadBoardModel(const std::string& bytes, BoardModel& out, std::string& err) {
+    out = BoardModel{};
+    BodyModel m;
+    if (!LoadBodyModel(bytes, m, err, &BoardPartColour)) return false;
+    int flipper = -1;
+    for (size_t j = 0; j < m.joints.size(); j++) if (m.joints[j] == "SKXX_SkateSkel_Flipper") flipper = (int)j;
+    if (flipper < 0) { err = "not a board model (no SKXX_SkateSkel_Flipper bone)"; return false; }
+    const FTr& f = m.bind[(size_t)flipper];
+    const Quat inv = QInv(QNorm(TrQ(f)));
+    out.verts.reserve(m.verts.size());
+    for (const BodyVertex& v : m.verts) {
+        float p[3] = {v.pos[0] - f.px, v.pos[1] - f.py, v.pos[2] - f.pz}, nr[3] = {v.nrm[0], v.nrm[1], v.nrm[2]};
+        QRotVec(inv, p[0], p[1], p[2]);
+        QRotVec(inv, nr[0], nr[1], nr[2]);
+        out.verts.push_back(MeshVertex{{p[0], p[1], p[2]}, {nr[0], nr[1], nr[2]}, v.rgba});
+        int best = 0;
+        for (int k = 1; k < 4; k++) if (v.weight[k] > v.weight[best]) best = k;
+        out.wheel.push_back((char)(m.joints[(size_t)v.joint[best]].find("Wheel") != std::string::npos));
+    }
+    out.idx = m.idx;
+    out.ok = !out.idx.empty();
+    if (!out.ok) err = "the board model has no triangles";
+    return out.ok;
+}
+
+bool PlaceBoardModel(const BoardModel& m, const FTr& deck, bool onWheels, int triBone, Mesh& out) {
+    out.Clear();
+    if (!m.ok || !Fin(deck)) return false;
+    const Quat q = QNorm(TrQ(deck));
+    out.verts.reserve(m.verts.size());
+    float lowest = 1e9f;
+    for (size_t i = 0; i < m.verts.size(); i++) {
+        MeshVertex v = m.verts[i];
+        QRotVec(q, v.pos[0], v.pos[1], v.pos[2]);
+        QRotVec(q, v.nrm[0], v.nrm[1], v.nrm[2]);
+        v.pos[0] += deck.px; v.pos[1] += deck.py; v.pos[2] += deck.pz;
+        if (m.wheel[i]) lowest = std::min(lowest, v.pos[2]);
+        out.verts.push_back(v);
+    }
+    if (onWheels && lowest < 1e8f)   // old figure: set the board on its lowest wheel, as the drawn board
+        for (MeshVertex& v : out.verts) v.pos[2] -= lowest;
+    out.idx = m.idx;
+    out.triBone.assign(out.idx.size() / 3, (int16_t)triBone);
+    for (auto& v : out.verts)
+        for (float f : v.pos) if (!std::isfinite(f)) { out.Clear(); return false; }
+    return true;
+}
+
+bool PlaceBoardModel(const BoardModel& m, const BoardPose& board, int triBone, Mesh& out) {
+    const Quat q = QNorm(board.q);
+    const FTr deck{q.x, q.y, q.z, q.w, board.p[0], board.p[1], board.p[2], 0, 1, 1, 1, 0};
+    return PlaceBoardModel(m, deck, false, triBone, out);
+}

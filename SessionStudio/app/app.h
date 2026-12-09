@@ -261,6 +261,11 @@ private:
     bool bodyFileRead_ = false;
     std::string bodyFileErr_;             // "" with no model loaded: there is no file
     void LoadBodyFile();
+    // 2026-12-09: the game's board model, board.glb next to the editor (never shipped by the repository), read once;
+    // without it the drawn board (board_mesh.h)
+    BoardModel boardFile_;
+    bool boardFileRead_ = false;
+    std::string boardFileErr_;            // "" with no model loaded: there is no file
     bool autoKey_ = true;                 // P6: a key is set as soon as a gesture ends
     bool autoKeyFailed_ = false;          // the last automatic key could not be set (no retry until a new change)
     bool dragCheckpointed_ = false;
