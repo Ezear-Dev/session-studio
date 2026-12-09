@@ -573,31 +573,27 @@ TEST(p5b_editor_legs_editable_only_in_trick_clip) {
     EditorDoc d = KDoc(&f);
     const int th = EIdx("AMXX_L_Thigh"), ca = EIdx("AMXX_R_Calf"), fo = EIdx("AMXX_L_Foot"), toe = EIdx("AMXX_R_Toe0");
     const int up = EIdx("AMXX_L_Calf_IK_UPNODE"), hand = EIdx("AMXX_L_Hand");
-    CHECK(d.IsTrickClip());
-    CHECK(d.IsEditable(th) && d.IsEditable(ca) && d.IsEditable(fo) && d.IsEditable(toe) && d.IsEditable(hand));
+    CHECK(d.IsTrickClip() && !d.IsEditable(th) && !d.SetPending(th, QIdent));   // 2026-12-09: a trick's feet follow the game: no leg keys
+    // 2026-12-10 (owner): a landing's feet follow the game too: legs are never keyed in Studio any more
+    d.clip().states = ST_Landing;
+    CHECK(d.IsLandingClip());
+    CHECK(!d.IsEditable(th) && !d.IsEditable(ca) && !d.IsEditable(fo) && !d.IsEditable(toe) && d.IsEditable(hand));
     CHECK(!d.IsEditable(up) && !d.IsEditable(EIdx("SKXX_SkateSkel_Foot_Anchor_L")));
     CHECK(!IsEditableBone("AMXX_R_Calf"));   // the upper body rule does not change
-    CHECK(d.SetPending(th, QFromRotatorDeg(0, 0, 10)));
-    d.CommitKey(0.2f);
-    CHECK(d.TrackOf(th) != nullptr && !d.HasLockedTracks());
-    // the Kickflip state is removed: the legs lock again, their track stays
-    d.clip().states = ST_Manual;
-    d.clip().boardFeet.snap = DefaultFeetSnap(ST_Manual);   // 2026-12-07: the snap reads by the kind (SetClipForFigure does it)
-    CHECK(!d.IsTrickClip() && !d.IsEditable(th) && d.IsEditable(hand));
-    CHECK(!d.SetPending(th, QIdent));
+    CHECK(!d.SetPending(th, QFromRotatorDeg(0, 0, 10)));
+    // an older landing clip with leg keys: kept, locked, "all" does not touch them
+    Track tr;
+    tr.bone = "AMXX_L_Thigh";
+    tr.index = th;
+    tr.keys.push_back(Key{0.2f, QFromRotatorDeg(0, 0, 10), true});
+    d.clip().tracks.push_back(tr);
     CHECK(d.HasLockedTracks() && d.TrackOf(th) != nullptr);
     d.DeleteKeysAt(0.2f, -1);
-    CHECK(d.TrackOf(th) != nullptr);   // "all" does not touch a locked track
+    CHECK(d.TrackOf(th) != nullptr);
     // looping clip: legs locked
     d.NewClip(FIG_Manual);
     d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
     CHECK(!d.IsTrickClip() && !d.IsEditable(th) && !d.SetPending(th, QIdent));
-    // trick clip: "all" also deletes the legs
-    d.NewClip(FIG_Kickflip);
-    CHECK(d.SetPending(th, QFromRotatorDeg(0, 0, 10)));
-    d.CommitKey(0.2f);
-    d.DeleteKeysAt(0.2f, -1);
-    CHECK(d.TrackOf(th) == nullptr);
 }
 
 TEST(p5b_editor_new_kickflip_clip_defaults) {
@@ -622,6 +618,7 @@ TEST(p5b_editor_new_kickflip_clip_defaults) {
 TEST(p5b_editor_leg_weight_follows_recorded_catch) {
     const FigureRec f = KFig(true);
     EditorDoc d = KDoc(&f);
+    d.clip().legsAfterCatch = false;   // an older clip (2026-12-10: new trick clips keep their legs after the catch)
     CHECK(d.Phases().size() == 30 && d.Phases()[0] == 0);
     CHECK_NEAR(d.PhaseStart(0), 0.0, 1e-6);
     CHECK_NEAR(d.PhaseStart(1), 1.f / 30.f, 1e-6);
@@ -634,11 +631,18 @@ TEST(p5b_editor_leg_weight_follows_recorded_catch) {
     // the preview: the leg follows the player rule, the arm does not
     const int th = EIdx("AMXX_L_Thigh"), ua = EIdx("AMXX_L_UpperArm");
     const Quat kt = QFromRotatorDeg(0, 0, 40), ka = QFromRotatorDeg(0, 0, 30);
-    CHECK(d.SetPending(th, kt) && d.SetPending(ua, ka));
-    CHECK(QDot(d.Edited(th, 0.66f), kt) > 0.99999f);   // pending: the requested value
+    // an older trick clip's leg keys (Studio no longer keys legs, 2026-12-09/10): written as the file holds them
+    d.clip().mode = Mode::Replace;
+    Track legs;
+    legs.bone = "AMXX_L_Thigh";
+    legs.index = th;
+    legs.keys.push_back(Key{0.f, kt, true});
+    legs.keys.push_back(Key{0.9f, kt, true});   // constant from 0 to 0.9 s
+    d.clip().tracks.push_back(legs);
+    CHECK(d.SetPending(ua, ka));
     d.CommitKey(0.f);
-    CHECK(d.SetPending(th, kt) && d.SetPending(ua, ka));
-    d.CommitKey(0.9f);   // constant keys from 0 to 0.9 s
+    CHECK(d.SetPending(ua, ka));
+    d.CommitKey(0.9f);
     CHECK(KAng(d.Edited(th, 0.3f), kt) < 0.01f);
     const Quat half = QSlerp(d.Origin(th, 0.66f), kt, EaseSine(0.5f));
     CHECK(KAng(d.Edited(th, 0.66f), half) < 0.01f);
@@ -648,6 +652,7 @@ TEST(p5b_editor_leg_weight_follows_recorded_catch) {
     FigureRec g = KFig(true);
     for (int& p : g.phases) if (p == 3) p = 2;
     EditorDoc e = KDoc(&g);
+    e.clip().legsAfterCatch = false;
     CHECK(e.PhaseStart(3) == -1.f);
     CHECK(e.LegWeightAt(0.79f) == 1.f && e.LegWeightAt(0.92f) == 0.f);
     // a looping clip: the legs are never weighted (locked, tracks applied as they are)
@@ -664,8 +669,12 @@ TEST(p5b_editor_figure_without_phases) {   // Kickflip move without phases (old 
     CHECK(d.LegWeightAt(0.f) == 1.f && d.LegWeightAt(0.7f) == 1.f && d.LegWeightAt(5.f) == 1.f);
     const int th = EIdx("AMXX_L_Thigh");
     const Quat kt = QFromRotatorDeg(0, 0, 40);
-    CHECK(d.IsEditable(th) && d.SetPending(th, kt));
-    d.CommitKey(0.5f);
+    d.clip().mode = Mode::Replace;   // an older clip's leg key, as the file holds it (see above)
+    Track legs;
+    legs.bone = "AMXX_L_Thigh";
+    legs.index = th;
+    legs.keys.push_back(Key{0.5f, kt, true});
+    d.clip().tracks.push_back(legs);
     CHECK(KAng(d.Edited(th, 0.9f), kt) < 0.01f);   // weight 1 all along
     // phase values out of bounds: clamped to 0..4 (like the recorder)
     FigureRec g = KFig(true);
@@ -673,37 +682,6 @@ TEST(p5b_editor_figure_without_phases) {   // Kickflip move without phases (old 
     EditorDoc e = KDoc(&g);
     CHECK_NEAR(e.PhaseStart(3), 0.6, 1e-5);
     CHECK_NEAR(e.PhaseStart(4), 20.f / 30.f, 1e-5);
-}
-
-TEST(p5b_editor_leg_ik_chain) {
-    const FigureRec f = KFig(true);
-    EditorDoc d = KDoc(&f);
-    const int th = EIdx("AMXX_L_Thigh"), ca = EIdx("AMXX_L_Calf"), fo = EIdx("AMXX_L_Foot"), toe = EIdx("AMXX_L_Toe0");
-    int u = -1, m = -1, h = -1;
-    CHECK(d.IkChain(fo, u, m, h) && u == th && m == ca && h == fo);
-    u = m = h = -1;
-    CHECK(d.IkChain(th, u, m, h) && h == fo);
-    CHECK(d.IkChain(toe, u, m, h) && h == fo);
-    CHECK(d.IkChain(EIdx("AMXX_R_Calf"), u, m, h) && h == EIdx("AMXX_R_Foot") && u == EIdx("AMXX_R_Thigh"));
-    CHECK(!d.IkChain(EIdx("AMXX_L_Calf_IK_UPNODE"), u, m, h));
-    CHECK(d.IkChain(EIdx("AMXX_L_Hand"), u, m, h) && h == EIdx("AMXX_L_Hand"));   // the arms do not change
-    // the foot goes to the target
-    std::vector<FTr> before;
-    d.ComponentPose(0.3f, before, false);
-    float target[3] = {before[fo].px + 0.3f * (before[th].px - before[fo].px), before[fo].py + 0.3f * (before[th].py - before[fo].py) + 5.f,
-                       before[fo].pz + 0.3f * (before[th].pz - before[fo].pz)};
-    d.IkBegin(fo, 0.3f);
-    CHECK(d.IkMoveHand(fo, target, 0.f, true, 0.3f));
-    d.IkEnd();
-    std::vector<FTr> after;
-    d.ComponentPose(0.3f, after, false);
-    CHECK(EDist(after[fo], target) < 0.05f);
-    CHECK(KAng(TrQ(after[fo]), TrQ(before[fo])) < 0.05f);
-    // looping clip: no leg chain
-    d.NewClip(FIG_Manual);
-    d.clip().hold = false;   // these tests are about keys over time (a new manual is a held pose since 2026-12-07)
-    CHECK(!d.IkChain(fo, u, m, h));
-    CHECK(!d.IkMoveHand(fo, target, 0.f, true, 0.3f));
 }
 
 // a trick clip never loops in the preview, even with loop = true
@@ -778,56 +756,8 @@ TEST(p5b_editor_trick_clip_saved_without_loop) {
     CHECK(!e.clip().loop);
 }
 
-// mirroring a leg does not attenuate it twice
-TEST(p5b_editor_mirror_copy_leg_unweighted) {
-    const FigureRec f = KFig(true);
-    EditorDoc d = KDoc(&f);
-    const int lt = EIdx("AMXX_L_Thigh"), rt = EIdx("AMXX_R_Thigh");
-    const Quat kt = QFromRotatorDeg(0, 0, 40);
-    CHECK(d.SetPending(lt, kt)); d.CommitKey(0.f);
-    CHECK(d.SetPending(lt, kt)); d.CommitKey(0.9f);   // constant key
-    d.MirrorCopy(lt, 0.3f);   // before the catch: weight 1
-    Quat before, after;
-    CHECK(d.Pending(rt, &before));
-    d.DiscardPending();
-    d.MirrorCopy(lt, 0.66f);  // weight 0.5: the copy must stay the whole key
-    CHECK(d.Pending(rt, &after));
-    CHECK(KAng(before, after) < 0.01f);
-}
-
-// a leg IK gesture after the catch starts from the unweighted pose; the key is not attenuated twice
-TEST(p5b_editor_leg_ik_after_catch_uses_raw_base) {
-    const FigureRec f = KFig(true);
-    EditorDoc d = KDoc(&f);
-    const int th = EIdx("AMXX_L_Thigh"), fo = EIdx("AMXX_L_Foot");
-    const Quat kt = QMul(d.Origin(th, 0.f), QFromRotatorDeg(0, 0, 40));
-    CHECK(d.SetPending(th, kt)); d.CommitKey(0.f);
-    CHECK(d.SetPending(th, kt)); d.CommitKey(0.9f);   // constant key on the thigh
-    const float t = 0.66f;
-    CHECK_NEAR(d.LegWeightAt(t), 0.5, 1e-4);
-    std::vector<FTr> raw, shown;
-    d.ComponentPose(t, raw, false, true);
-    d.ComponentPose(t, shown, false);
-    CHECK(KAng(TrQ(raw[fo]), TrQ(shown[fo])) > 5.f);   // the preview is indeed attenuated at this time
-    // null gesture: the target is the foot (unweighted); the key must stay the previous one
-    const float same[3] = {raw[fo].px, raw[fo].py, raw[fo].pz};
-    d.IkBegin(fo, t);
-    CHECK(d.IkMoveHand(fo, same, 0.f, true, t));
-    d.IkEnd();
-    d.CommitKey(t);
-    CHECK(KAng(d.EditedRaw(th, t), kt) < 0.05f);
-    // real gesture: the foot reaches the target and keeps its unweighted orientation
-    const float target[3] = {raw[fo].px + 0.3f * (raw[th].px - raw[fo].px), raw[fo].py + 0.3f * (raw[th].py - raw[fo].py) + 5.f,
-                             raw[fo].pz + 0.3f * (raw[th].pz - raw[fo].pz)};
-    d.IkBegin(fo, t);
-    CHECK(d.IkMoveHand(fo, target, 0.f, true, t));
-    d.IkEnd();
-    d.CommitKey(t);
-    std::vector<FTr> after;
-    d.ComponentPose(t, after, false, true);
-    CHECK(EDist(after[fo], target) < 0.05f);
-    CHECK(KAng(TrQ(after[fo]), TrQ(raw[fo])) < 0.05f);
-}
+// 2026-12-09: p5b_editor_mirror_copy_leg_unweighted and p5b_editor_leg_ik_after_catch_uses_raw_base removed: a trick's legs
+// are no longer keyed or moved by IK in Studio (its feet follow the game); the catch weight of older keys is tested above
 
 namespace {
 FigureRec KFigMoving() {   // like KFig, but each frame turns a bit more (the origin depends on time)

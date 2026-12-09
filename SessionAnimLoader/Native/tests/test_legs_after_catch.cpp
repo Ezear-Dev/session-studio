@@ -74,7 +74,7 @@ TEST(legs_after_catch_is_on_by_default_for_new_late_flip_clips_only) {
     CHECK(d.clip().legsAfterCatch);
     v.trick = "KickFlip";
     d.NewClip(v);
-    CHECK(!d.clip().legsAfterCatch);
+    CHECK(d.clip().legsAfterCatch);   // 2026-12-10 (owner): every new trick clip keeps its legs after the catch
     v.trick = "Late_BackFoot_Heelflip"; v.state = ST_Landing;   // a landing clip has free legs anyway
     d.NewClip(v);
     CHECK(!d.clip().legsAfterCatch);

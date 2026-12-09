@@ -117,7 +117,7 @@ TEST(sync_editor_landing_clip_of_a_trick) {
     CHECK(d.clip().trick == "KickFlip" && !d.clip().loop);
     CHECK_NEAR(d.clip().duration, 23 / 30.f, 1e-4);
     CHECK_NEAR(d.clip().blendIn, 0.12, 1e-6);
-    CHECK(d.IsEditable(calf));   // legs are editable in a landing clip
+    CHECK(!d.IsEditable(calf) && d.BoardLeg(calf));   // 2026-12-10: a landing's feet follow the game (foot moves, no leg keys)
     CHECK(d.SeedLandingFromTrick(trick) == 4);
     const Track* th = d.TrackOf(hand);
     CHECK(th && th->keys.size() == 2);
@@ -185,8 +185,10 @@ TEST(lot5_editor_key_groups) {
     const auto all = d.KeyGroups(true);
     std::vector<std::string> ids;
     for (auto& g : all) ids.push_back(g.id);
-    for (const char* id : {"head", "chest", "armL", "handL", "armR", "handR", "legL", "legR", "pelvis"})
+    for (const char* id : {"head", "chest", "armL", "handL", "armR", "handR", "pelvis"})
         CHECK(std::find(ids.begin(), ids.end(), id) != ids.end());
+    for (const char* id : {"legL", "legR"})   // 2026-12-09: a trick's feet follow the game: no leg keys
+        CHECK(std::find(ids.begin(), ids.end(), id) == ids.end());
     for (auto& g : all) {
         if (g.id == "handL") {   // the hand + one row per finger (3 segments each)
             int fingers = 0;

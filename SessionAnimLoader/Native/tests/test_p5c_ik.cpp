@@ -53,9 +53,10 @@ TEST(p5c_handle_mapping) {
     CHECK(d.IkHandle(JIdx("AMXX_L_Foot"), r, u, f, e) == IkJoint::None);
     CHECK(d.IkHandle(JIdx("AMXX_Head"), r, u, f, e) == IkJoint::Spine);
     EditorDoc k = JDoc(FIG_Kickflip, "Kickflip", true);
-    CHECK(k.IkHandle(JIdx("AMXX_L_Foot"), r, u, f, e) == IkJoint::End && e == JIdx("AMXX_L_Foot"));
-    CHECK(k.IkHandle(JIdx("AMXX_L_Calf"), r, u, f, e) == IkJoint::Mid && u == JIdx("AMXX_L_Thigh"));
-    CHECK(k.IkHandle(JIdx("AMXX_L_Thigh"), r, u, f, e) == IkJoint::None);   // hip = pelvis, later
+    CHECK(k.IkHandle(JIdx("AMXX_L_Foot"), r, u, f, e) == IkJoint::None);   // 2026-12-09: a trick's feet follow the game
+    k.clip().states = ST_Landing;   // 2026-12-10: a landing's feet follow the game too: no leg IK anywhere
+    CHECK(k.IkHandle(JIdx("AMXX_L_Foot"), r, u, f, e) == IkJoint::None);
+    CHECK(k.IkHandle(JIdx("AMXX_L_Calf"), r, u, f, e) == IkJoint::None);
     // IkChain keeps its contract
     CHECK(!d.IkChain(JIdx("AMXX_R_Clavicle"), u, f, e));
 }
@@ -134,20 +135,6 @@ TEST(p5c_shoulder_hand_out_of_reach_no_nan) {
     const V s1 = P(d, up, kT), h1 = P(d, ha, kT);
     CHECK(Dist(s1, h0) > reach);                 // the hand is indeed out of reach
     CHECK(Ang(Sub(h1, s1), Sub(h0, s1)) < 1.f);  // the arm is stretched towards the hand
-}
-
-TEST(p5c_knee_swivel_in_kickflip_keeps_foot) {
-    EditorDoc d = JDoc(FIG_Kickflip, "Kickflip", true);
-    const int th = JIdx("AMXX_L_Thigh"), ca = JIdx("AMXX_L_Calf"), fo = JIdx("AMXX_L_Foot");
-    const V hip0 = P(d, th, 0.2f), k0 = P(d, ca, 0.2f), f0 = P(d, fo, 0.2f);
-    const V target = Add(k0, V{8.f, 6.f, 0.f});
-    const float before = Dist(k0, target);
-    const float tg[3] = {target.x, target.y, target.z};
-    CHECK(d.IkMoveJoint(ca, tg, true, true, 0.2f));
-    d.IkEnd();
-    CHECK(Dist(P(d, fo, 0.2f), f0) < 0.05f);
-    CHECK(Dist(P(d, th, 0.2f), hip0) < 1e-3f);
-    CHECK(Dist(P(d, ca, 0.2f), target) < before - 0.5f);
 }
 
 TEST(p5c_degenerate_returns_false) {

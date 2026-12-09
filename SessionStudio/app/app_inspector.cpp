@@ -266,7 +266,7 @@ void App::InspectorBoardFeet() {
                 Status(msg);
             }
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Replaces the leg keys by moves from the game's own feet that give the same pose,\nso the feet follow the board in game. Save the clip to keep it.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Replaces the leg keys by moves from the game's own feet that give the same pose,\nso the feet follow the board in game. Save the clip to keep it.\nOn flips the pose may be out of reach of those moves: the message says how far a foot ended up.\nUntil then the clip plays as before in game.");
     }
     bool changed = HasBoardFeet(doc_.clip());
     for (auto& tr : doc_.clip().tracks) changed = changed || IsLegBone(tr.bone);

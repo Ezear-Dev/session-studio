@@ -9,6 +9,8 @@
 // 2026-12-05: out of a grind the feet follow the visible deck only while its up is within 45 deg of the skater's (the
 // mod's post pass, and the editor's DeckFor); upside down in a flip the deck is not turned under them
 constexpr float kDeckUprightCos = 0.7071f;
+// ... and turns toward it at most this fast (player.cpp; the editor plays the same rule, 2026-12-09)
+constexpr float kDeckTurnDegPerS = 720.f;
 
 struct BoardPose {
     float p[3] = {0.f, 0.f, 0.f};   // the deck (Flipper component) in the mesh's component space, cm

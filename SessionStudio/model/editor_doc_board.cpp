@@ -54,16 +54,42 @@ bool EditorDoc::OriginBoard(float tOrigin, BoardPose& out) const {
 
 // 2026-12-07 (step 6): as the mod does out of a grind, the feet follow the deck's orientation only while it is within 45 deg
 // of upright; upside down (a flip) it is not turned under them: here, the board's heading with its up straight, where it is
+// 2026-12-09 (owner: Ollie_RGS_regular_2, the right leg jumped in the air): the board of an ollie leans about 45 deg, and
+// the deck snapped between "as it is" and "straight up" each time it crossed that limit (the foot was seated, then free,
+// 10 cm away). Now the player's own rule (Player::BlendLayers, lastBoard_), played from the clip's start at 60 frames a
+// second: where the board is; turned toward it at most kDeckTurnDegPerS while it is within 45 deg of upright, else not
+// turned (it keeps the last orientation). The start: the board as it is, straight up if it is not upright.
 bool EditorDoc::DeckFor(float t, BoardPose& out) const {
     if (!(clip_.boardFeet.snap || FeetFollowGame(clip_.states)) || !BoardAt(t, out)) return false;   // 2026-12-08: automatic seating needs the deck
     if (clip_.states & ST_Grind) return true;
-    float up[3] = {0.f, 0.f, 1.f}, x[3] = {1.f, 0.f, 0.f};
-    QRotVec(out.q, up[0], up[1], up[2]);
-    if (up[2] > kDeckUprightCos) return true;
-    QRotVec(out.q, x[0], x[1], x[2]);
-    const float l = std::sqrt(x[0] * x[0] + x[1] * x[1]);
-    const float yaw = l > 1e-3f ? std::atan2(x[1], x[0]) : 0.f;
-    out.q = Quat{0.f, 0.f, std::sin(0.5f * yaw), std::cos(0.5f * yaw)};
+    auto upright = [](const Quat& q) { float up[3] = {0.f, 0.f, 1.f}; QRotVec(q, up[0], up[1], up[2]); return up[2] > kDeckUprightCos; };
+    if (!std::isfinite(t) || t < 0.f) t = 0.f;
+    constexpr float kStep = 1.f / 60.f, kSpan = 10.f;   // at most 10 s played (a long looping clip: its last 10 s)
+    float tc = std::max(0.f, t - kSpan);
+    BoardPose cur;
+    if (!BoardAt(tc, cur)) return true;
+    if (!upright(cur.q)) {
+        float x[3] = {1.f, 0.f, 0.f};
+        QRotVec(cur.q, x[0], x[1], x[2]);
+        const float l = std::sqrt(x[0] * x[0] + x[1] * x[1]);
+        const float yaw = l > 1e-3f ? std::atan2(x[1], x[0]) : 0.f;
+        cur.q = Quat{0.f, 0.f, std::sin(0.5f * yaw), std::cos(0.5f * yaw)};
+    }
+    auto stepTo = [&](float tn) {
+        BoardPose b;
+        if (BoardAt(tn, b)) {
+            for (int k = 0; k < 3; k++) cur.p[k] = b.p[k];
+            if (upright(b.q)) {
+                const float d = std::fabs(QDot(cur.q, b.q));
+                const float ang = 2.f * std::acos(d > 1.f ? 1.f : d) * 57.29578f, step = kDeckTurnDegPerS * (tn - tc);
+                cur.q = ang <= step ? b.q : QSlerp(cur.q, b.q, step / ang);
+            }
+        }
+        tc = tn;
+    };
+    while (tc + kStep < t) stepTo(tc + kStep);
+    if (t > tc) stepTo(t);
+    out = cur;
     return true;
 }
 

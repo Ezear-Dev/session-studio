@@ -125,19 +125,7 @@ TEST(p5c_hold_respects_weight_and_additive) {
     }
 }
 
-TEST(p5c_hold_uses_raw_leg_value) {
-    EditorDoc d = CDoc(FIG_Kickflip, "Kickflip", true);
-    const int calf = CIdx("AMXX_L_Calf"), foot = CIdx("AMXX_L_Foot");
-    CHECK(d.IsTrickClip() && std::fabs(d.PhaseStart(3) - 0.5f) < 1e-4f);
-    Put(d, calf, 0.f, 20.f); Put(d, calf, 0.9f, 60.f);
-    Put(d, foot, 0.3f, 15.f); Put(d, foot, 0.7f, -15.f);
-    const Quat raw = d.EditedRaw(calf, 0.7f);
-    CHECK(CAng(d.Edited(calf, 0.7f), raw) > 1.f);   // the preview is indeed attenuated at 0.7 s: the test makes sense
-    CHECK(d.SetPending(calf, QMul(d.Origin(calf, 0.6f), QFromRotatorDeg(0, 0, 40))));
-    d.CommitKey(0.6f);
-    CHECK(CAng(d.EditedRaw(calf, 0.7f), raw) < 0.01f);
-    CHECK(CountKeys(d, calf) == 5);   // 0, 0,3 (maintien), 0,6, 0,7 (maintien), 0,9
-}
+// 2026-12-09: p5c_hold_uses_raw_leg_value removed: a trick's legs are no longer keyed in Studio (its feet follow the game)
 
 TEST(p5c_hold_manual_ratio_maps_time) {
     EditorDoc d = CDoc(FIG_NoseManual, "NoseManual");

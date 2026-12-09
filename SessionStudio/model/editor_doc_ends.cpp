@@ -227,7 +227,10 @@ bool EditorDoc::LinkStartToTrick(const EditorDoc& trick) {
     };
     bool changed = false;
     for (int b = 0; b < BoneCount(); b++) {
-        if (!IsEditable(b)) continue;
+        // 2026-12-10: a landing's legs are never keyed in Studio any more (its feet follow the game), but an older trick
+        // clip's leg keys still play to its end (play.legsAfterCatch): the landing goes on from them as before
+        const bool oldLeg = b < (int)leg_.size() && leg_[b] && (trick.TrackIndex(b) >= 0 || TrackIndex(b) >= 0);
+        if (!IsEditable(b) && !oldLeg) continue;
         // what is SEEN at the end of the trick, keyed changes only (legs given back after the catch count as the game's)
         const Quat gameT = trick.OriginFor(b, te);
         Quat seen = trick.PoseNoPending(b, te, gameT);
@@ -283,6 +286,69 @@ bool EditorDoc::LinkStartToTrick(const EditorDoc& trick) {
             if (clip_.pelvisRot.empty()) PutPel(clip_.pelvisRot, end, zero);
             PutPel(clip_.pelvisRot, 0.f, wantR);
             if (clip_.pelvisRot.size() == 1) PutPel(clip_.pelvisRot, end, zero);
+            changed = true;
+        }
+    }
+    // 2026-12-10 (owner: a new trick with its landing included was not fluid at the seam): the feet follow the game in a
+    // trick and in its landing (boardFeet), so the trick's foot moves seen at its end go on into the landing's start, as the
+    // bones do (given back at the catch: nothing). A side the landing had no foot keys for goes back to the game's foot at
+    // the landing's end; when the trick ends on the game's foot again, the part the link added goes.
+    linkSeatW_[0] = linkSeatW_[1] = -1.f;
+    if (FeetFollowGame(clip_.states) && FeetFollowGame(trick.clip_.states)) {
+        BoardFeet fe = trick.FeetAt(te);
+        const float lw = trick.LegWeightAt(te);   // 1 with play.legsAfterCatch
+        {   // the seat weights the trick ends with (as its preview: its moves weighted as at its end)
+            BoardFeet fw = fe;
+            for (int s = 0; s < 2; s++) {
+                fw.knee[s] *= lw; fw.turn[s] *= lw; fw.lift[s] *= lw; fw.roll[s] *= lw; fw.rise[s] *= lw;
+                fw.slide[s][0] *= lw; fw.slide[s][1] *= lw;
+                if (lw <= 0.f) fw.placed[s] = false;
+            }
+            BoardPose dk;
+            if (fw.autoSeat && trick.DeckFor(te, dk)) trick.SeatWeightsAt(te, fw, linkSeatW_);
+        }
+        constexpr float kSameFeet = 0.05f;        // cm / deg: under this, the game's foot
+        auto put = [](std::vector<PosKey>& keys, float at, float x, float y, float z, bool smooth) {
+            for (auto& k : keys) if (std::fabs(k.t - at) < kKeyEps) { k.v[0] = x; k.v[1] = y; k.v[2] = z; k.smooth = smooth; return; }
+            keys.push_back(PosKey{at, {x, y, z}, smooth});
+            std::sort(keys.begin(), keys.end(), [](const PosKey& a, const PosKey& b) { return a.t < b.t; });
+        };
+        for (int s = 0; s < 2; s++) {
+            const float v[7] = {fe.knee[s] * lw, fe.slide[s][0] * lw, fe.slide[s][1] * lw, fe.turn[s] * lw, fe.lift[s] * lw, fe.roll[s] * lw, fe.rise[s] * lw};
+            bool moved = fe.Side(s) && lw > 0.f;   // a foot the trick still places (seated), even with nothing moved
+            for (float x : v) moved = moved || std::fabs(x) > kSameFeet;
+            auto& A = clip_.feetA[s];
+            auto& B = clip_.feetB[s];
+            auto& C = clip_.feetC[s];
+            // only the link's own keys: at the start and a game's-foot key at the end
+            auto linkOnly = [&]() {
+                for (auto* keys : {&A, &B})
+                    for (auto& k : *keys)
+                        if (k.t > kKeyEps && (std::fabs(k.t - end) > kKeyEps || Len3(k.v) > kSameFeet)) return false;
+                for (auto& k : C) if (k.t > kKeyEps && (std::fabs(k.t - end) > kKeyEps || std::fabs(k.v[1]) > kSameFeet)) return false;
+                return true;
+            };
+            if (!moved) {
+                if (A.empty()) continue;
+                if (linkOnly()) { A.clear(); B.clear(); C.clear(); changed = true; continue; }
+            }
+            const BoardFeet now = FeetAt(0.f);
+            const float have[7] = {now.knee[s], now.slide[s][0], now.slide[s][1], now.turn[s], now.lift[s], now.roll[s], now.rise[s]};
+            bool same = true;
+            for (int k = 0; k < 7; k++) same = same && std::fabs(have[k] - v[k]) <= kSameFeet;
+            if (same && !A.empty()) continue;   // no keys yet: a foot the trick places needs them (placed)
+            if (A.empty()) {   // the landing's own constant values (or none) at its end
+                const BoardFeet e = FeetAt(end);
+                put(A, end, e.knee[s], e.slide[s][0], e.slide[s][1], true);
+                put(B, end, e.turn[s], e.lift[s], e.roll[s], true);
+                put(C, end, 1.f, e.rise[s], 0.f, false);
+                BoardFeet& c = clip_.boardFeet;   // the keys replace them (as StoreFeet)
+                c.knee[s] = c.turn[s] = c.lift[s] = c.roll[s] = c.rise[s] = c.slide[s][0] = c.slide[s][1] = 0.f;
+                c.placed[s] = false;
+            }
+            put(A, 0.f, v[0], v[1], v[2], true);
+            put(B, 0.f, v[3], v[4], v[5], true);
+            put(C, 0.f, 1.f, v[6], 0.f, false);
             changed = true;
         }
     }

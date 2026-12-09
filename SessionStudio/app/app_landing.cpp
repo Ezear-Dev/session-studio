@@ -59,7 +59,12 @@ void App::LeaveLanding() {
 }
 
 bool App::PartNeedsSave(bool landingPart, const EditorDoc& d, const std::string& file, const std::string& saved) const {
-    if (landingPart && file.empty()) return !landLocked_;   // a new landing of yours is written; a locked one never
+    // a new landing of yours is written; a locked one never. 2026-12-09 (owner: a new Ollie with only foot moves said "the
+    // clip has no key"): nor an empty one (nothing to write: the trick's foot moves are not carried into it)
+    if (landingPart && file.empty()) {
+        const Clip& c = d.clip();
+        return !landLocked_ && !(c.tracks.empty() && c.pelvis.empty() && c.pelvisRot.empty() && !HasBoardFeet(c));
+    }
     return ClipToJson(d.clip()) != saved;
 }
 

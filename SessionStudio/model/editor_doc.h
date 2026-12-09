@@ -57,6 +57,8 @@ public:
     // P6: local position recorded for this bone at t (pelvis, board); false if the figure has none
     bool OriginPos(int bone, float t, float out[3]) const;
     void OriginPose(float tOrigin, std::vector<FTr>& out) const;   // original animation at tOrigin (time), component space
+    // 2026-12-10: the game's own landing (locked) at t, with its trick's end fading out over the trick's blend-out (as in game)
+    void LockedLandingPose(float t, const EditorDoc& trick, std::vector<FTr>& out) const;
     // 2026-11-27: the game's visible board, recorded with the move; false when the recording (or its dismount part)
     // has none. OriginBoard follows the time rule of OriginPose, BoardAt the one of ComponentPose.
     bool HasRealBoard() const { return HasFigure() && !fig_.board.empty() && fig_.board.size() == fig_.times.size(); }
@@ -94,7 +96,8 @@ public:
     bool LegsEditable() const { return FreeFeet(); }
     // leg keys alone make a foot free (and a foot may come off the board) in tricks and landings, where they always did;
     // 2026-12-08: no longer in grinds (owner: never stop the game from holding the feet on the board): a foot stops at its limit
-    bool LegKeysFree() const { return (clip_.states & (ST_Trick | ST_Landing)) != 0; }
+    // 2026-12-09: no longer in tricks either (FeetFollowGame): only landings
+    bool LegKeysFree() const { return (clip_.states & (ST_Trick | ST_Landing)) != 0 && !FeetFollowGame(clip_.states); }
     // 2026-12-08: a clip of those kinds whose legs are still posed by leg keys (made before): its feet do not follow the board
     bool OldLegKeys() const;
     // its leg keys become moves from the game's foot (boardFeet) giving the same pose, at their key times (a held pose: at
@@ -102,6 +105,7 @@ public:
     // and roll have limits). false if there was nothing to convert
     bool ConvertLegKeys(float t, float* worstCm = nullptr, float* worstDeg = nullptr);
     bool DeckFor(float t, BoardPose& out) const;   // the deck the feet snap to at t (snap on): the recorded one; upright rule out of a grind
+    void SeatWeightsFor(float t, const BoardFeet& f, float w[2]) const { SeatWeightsAt(t, f, w); }   // the preview's seat weights (tests)
     // 2026-12-05 (step 3b), grind clips with the snap on: a foot is ATTACHED to the deck (board handles) or FREE (posed
     // like any bone). Free: it has leg keys and no board settings at that time. Brought near the deck it attaches;
     // pulled well above it or off its edge it comes free. The instant shown decides what can be edited
@@ -303,7 +307,7 @@ public:
     // (a part it adds also gets a game's-pose key at the end), adds no undo step: undoing the trick brings the landing
     // back with it. While linked, 0 is a locked instant of the landing. True if the landing changed.
     bool LinkStartToTrick(const EditorDoc& trick);
-    void UnlinkStart() { startLinked_ = false; }
+    void UnlinkStart() { startLinked_ = false; linkSeatW_[0] = linkSeatW_[1] = -1.f; }
     bool StartLinked() const { return startLinked_ && IsLandingClip(); }
     // interpolation of a key: 0 smooth, 1 linear, 2 constant (step)
     enum Interp { IP_Smooth = 0, IP_Linear = 1, IP_Step = 2 };
@@ -447,7 +451,9 @@ private:
     void SetClipForFigure();   // rules shared by LoadFigure and ClearFigure
     void ApplyFigureDefaults(Clip& c, const FigureVariant& v) const;   // trigger, mode, loop, duration, fades of the move
     // (a grind's leg keys are the user's whether the snap is on or off: shown, moved and deleted either way)
-    bool EditableName(const std::string& n) const { return IsEditableBone(n) || (IsLegBone(n) && (LegsEditable() || (clip_.states & (ST_Grind | ST_Trick | ST_Landing)) != 0)); }   // leg tracks of other kinds stay locked unless the snap is off (2026-12-08: a trick's or landing's free feet too)
+    // leg tracks stay locked unless the legs are editable. 2026-12-10: a board kind never keys legs any more (its feet
+    // follow the game), so an older clip's leg tracks there are locked too ("all" never deletes them; Convert replaces them)
+    bool EditableName(const std::string& n) const { return IsEditableBone(n) || (IsLegBone(n) && LegsEditable()); }
     // the position-like key lists that belong to bone (-1 = all): pelvis offset, board feet of its leg
     std::vector<std::vector<PosKey>*> PosLists(int bone);
     std::vector<const std::vector<PosKey>*> PosLists(int bone) const;
@@ -485,6 +491,12 @@ private:
     std::map<int, Quat> pending_;
     PelvisRig rig_;                       // P6 lot 2
     mutable const BoardFeet* feetOverride_ = nullptr;   // v0.32: ComponentPose with these feet (a handle's base pose)
+    // 2026-12-09: the seat weights as the player smooths them (SeatWeightsAt); noFeet_: ComponentPose without the feet
+    // (the game's sole, measured for them); seatCache_: the last ones, reused only inside a handle's measuring loop
+    mutable bool noFeet_ = false;
+    struct SeatCache { bool ok = false; float t = 0.f; float w[2] = {-1.f, -1.f}; };
+    mutable SeatCache seatCache_;
+    void SeatWeightsAt(float t, const BoardFeet& f, float w[2]) const;
     bool pelPending_ = false;
     float pel_[3] = {0, 0, 0};
     bool rotPending_ = false;             // a back pull not keyed yet turned the pelvis: DiscardPending gives it back
@@ -517,6 +529,9 @@ private:
     std::vector<CbKey> cbKeys_;           // keys: one entry per copied (row, time), dt from the first one
     // locked ends
     bool startLinked_ = false;            // a landing whose start is its trick's end (LinkStartToTrick)
+    // 2026-12-10: the trick's seat weights at its end (the player keeps them from one layer to the next): a linked
+    // landing's preview starts from them, not from its own gap's (-1: none)
+    float linkSeatW_[2] = {-1.f, -1.f};
     bool landCover_ = false;              // the trick has a landing clip for all its variants (given by the app)
     void LockKeysAt(float t, bool skipLegs);
     bool EndLockedRule() const;           // the end lock rule alone (without the "trick end still posed" exception)

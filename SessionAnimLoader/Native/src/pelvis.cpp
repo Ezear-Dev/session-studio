@@ -80,9 +80,22 @@ void AnchorAt(const FTr* cs, const PelvisRig& r, int s, const float anchor[3], f
     QRotVec(TrQ(T), p[0], p[1], p[2]);
     out[0] = T.px + p[0]; out[1] = T.py + p[1]; out[2] = T.pz + p[2];
 }
+// 2026-12-10 (owner: in Studio a toe tip snapped 16 deg back and forth, HeelFlip_RGS_regular_4 at 0.164 s): rolled near 90
+// deg (a clip's roll), the sole stands square to the shin and "toward the knee" chose its side at random from one instant to
+// the next: the heel / toe lift (8 deg) went one way then the other. While a foot is placed (ApplyBoardFeetImpl) the side is
+// the one the GAME's foot had before our changes (it never rolls a foot that far): tSoleSign, -1 / +1 along the foot's X
+static thread_local float tSoleSign = 0.f;
+struct SoleSignScope {
+    explicit SoleSignScope(float s) { tSoleSign = s; }
+    ~SoleSignScope() { tSoleSign = 0.f; }
+};
 // the normal of a shoe's sole: the foot's X (F), turned toward its knee (K, the calf)
 void SoleNormal(const FTr& F, const FTr& K, float sN[3]) {
     Axis(TrQ(F), 0, sN);
+    if (tSoleSign != 0.f) {
+        if (tSoleSign < 0.f) for (int i = 0; i < 3; i++) sN[i] = -sN[i];
+        return;
+    }
     const float k[3] = {K.px - F.px, K.py - F.py, K.pz - F.pz};
     if (Dot3(sN, k) < 0.f) for (int i = 0; i < 3; i++) sN[i] = -sN[i];
 }
@@ -674,6 +687,15 @@ static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFe
     bool done = false;
     std::vector<FTr> keep;   // the foot and its toes as the game had them (each try starts again from them)
     for (int s = 0; s < 2; s++) {
+        float soleSide = 1.f;   // 2026-12-10: the side of the game's own sole (SoleNormal), before anything is changed
+        {
+            const FTr &Fg = cs[r.foot[s]], &Kg = cs[r.calf[s]];
+            float x[3];
+            Axis(TrQ(Fg), 0, x);
+            const float k[3] = {Kg.px - Fg.px, Kg.py - Fg.py, Kg.pz - Fg.pz};
+            soleSide = Dot3(x, k) < 0.f ? -1.f : 1.f;
+        }
+        const SoleSignScope soleScope(soleSide);
         const float sl0 = std::isfinite(f.slide[s][0]) ? f.slide[s][0] : 0.f, sl1 = std::isfinite(f.slide[s][1]) ? f.slide[s][1] : 0.f;
         const float turn = std::isfinite(f.turn[s]) ? f.turn[s] : 0.f;
         float lift = std::isfinite(f.lift[s]) ? f.lift[s] : 0.f;
@@ -830,11 +852,19 @@ static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFe
         // (else the leg solve below lifts the foot off the deck toward the hip)
         const FTr &T = cs[r.thigh[s]], &K = cs[r.calf[s]];
         const float hk[3] = {K.px - T.px, K.py - T.py, K.pz - T.pz}, kf[3] = {F0[0] - K.px, F0[1] - K.py, F0[2] - K.pz};
-        const float reach = Len3(hk) + Len3(kf) - 0.2f, H[3] = {T.px, T.py, T.pz};
-        auto reachable = [&](const float p[3]) { const float d[3] = {p[0] - H[0], p[1] - H[1], p[2] - H[2]}; return Len3(d) <= reach; };
+        const float H[3] = {T.px, T.py, T.pz};
+        float reach = Len3(hk) + Len3(kf) - 0.2f;
+        auto dist = [&](const float p[3]) { const float d[3] = {p[0] - H[0], p[1] - H[1], p[2] - H[2]}; return Len3(d); };
+        auto reachable = [&](const float p[3]) { return dist(p) <= reach; };
         float Fn[3];
         place(1.f, Fn);
         if (!reachable(Fn) && (std::fabs(sl0) >= 1e-3f || std::fabs(sl1) >= 1e-3f)) {
+            // 2026-12-09 (owner: Ollie_RGS_regular_2, the foot jumped at the pop): the game's own leg was stretched to its
+            // reach, so even no slide was out of it and the whole slide went at once (8 cm in 1 ms). The slide may go as far
+            // as the foot without it is (never further from the hip than that): it shortens smoothly
+            float F0n[3];
+            place(0.f, F0n);
+            reach = std::max(reach, dist(F0n));
             float lo = 0.f, hi = 1.f;
             for (int it = 0; it < 12; it++) {
                 const float mid = 0.5f * (lo + hi);
@@ -922,6 +952,19 @@ float SeatWeight(float gap) {
     return u * u * (3.f - 2.f * u);
 }
 
+static float Smooth01(float u) { u = u < 0.f ? 0.f : u > 1.f ? 1.f : u; return u * u * (3.f - 2.f * u); }
+
+float DeckTrust(Quat deck, Quat board) {
+    const float d = std::fabs(deck.x * board.x + deck.y * board.y + deck.z * board.z + deck.w * board.w);
+    const float ang = 2.f * std::acos(d > 1.f ? 1.f : d) * 57.29578f;
+    return Smooth01((kSeatTurnNone - ang) / (kSeatTurnNone - kSeatTurnFull));
+}
+
+float SeatTarget(float gap, float trust) {
+    const float under = Smooth01((gap - kSeatSunkNone) / (kSeatSunkFull - kSeatSunkNone));
+    return SeatWeight(gap) * under * (trust < 0.f ? 0.f : trust > 1.f ? 1.f : trust);
+}
+
 // leg s of out (thigh, calf, foot, toes) set between a (w = 0) and b (w = 1), each bone in its parent's frame, rebuilt
 // down from out's pelvis (the same in all three). out may be a or b.
 static void BlendLegChain(FTr* out, const FTr* a, const FTr* b, float w, const PelvisRig& r, int s, int n) {
@@ -961,7 +1004,8 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
     if (!board || !f.autoSeat) return ApplyBoardFeetImpl(cs, n, r, f, board, probe, tilt, false);
     if (!cs || !r.Ok() || (int)r.footSide.size() != n) return false;
     bool done = false;
-    std::vector<FTr> air, seat, top;
+    // 2026-12-09 (review): kept between calls (assign() reuses their room): no heap allocation per frame in the game's hook
+    static thread_local std::vector<FTr> air, seat, top;
     for (int s = 0; s < 2; s++) {
         if (!f.Side(s)) continue;
         BoardFeet one = f;   // this side alone
@@ -983,7 +1027,7 @@ bool ApplyBoardFeet(FTr* cs, int n, const PelvisRig& r, const BoardFeet& f, cons
         // then jumped 13 cm past its end; the slide is now the seated foot's own, carried past the outline)
         bool overDeck = false;
         const float gap = SoleGapImpl(cs, r, s, *board, &overDeck);
-        const float w = SeatWeight(gap);
+        const float w = f.seatW[s] >= 0.f ? std::min(1.f, f.seatW[s]) : SeatTarget(gap);   // 2026-12-09: smoothed by the caller
         // in the air: moved from the game's foot, nothing holds it to the deck, the toes do not bend
         // 2026-12-09 (review: a foot the game holds off the deck, lowered by the rise, went through the deck): over the
         // deck, the rise goes down at most to the deck's surface (the gap of the game's sole)
@@ -1065,7 +1109,7 @@ float KneeOutToward(const FTr* cs, const PelvisRig& r, int s, const float target
     return deg < -kKneeOutMax ? -kKneeOutMax : deg > kKneeOutMax ? kKneeOutMax : deg;
 }
 
-void FootSlideToward(const FTr* cs, const PelvisRig& r, int s, const float target[3], float out[2], const BoardPose* board) {
+void FootSlideToward(const FTr* cs, const PelvisRig& r, int s, const float target[3], float out[2], const BoardPose* board, float minGain) {
     out[0] = out[1] = 0.f;
     if (!cs || !r.Ok() || s < 0 || s > 1) return;
     const FTr& F = cs[r.foot[s]];
@@ -1075,9 +1119,27 @@ void FootSlideToward(const FTr* cs, const PelvisRig& r, int s, const float targe
     const float v[3] = {target[0] - F.px, target[1] - F.py, target[2] - F.pz};
     // least squares: the slide whose move is nearest v
     const float aa = Dot3(a, a), ab = Dot3(a, b), bb = Dot3(b, b), av = Dot3(a, v), bv = Dot3(b, v);
-    const float det = aa * bb - ab * ab;
-    if (std::fabs(det) < 1e-6f) return;
-    const float x[2] = {(av * bb - bv * ab) / det, (bv * aa - av * ab) / det};
+    // minGain (squared, 0 = off): a direction the two slides can hardly produce (the foot's own axes flattened on a deck leaned
+    // against it: one of them may move the foot 0.11 cm per cm) is left out, so the foot follows the rest of the move. Off, this
+    // is the plain least squares (a grind on its deck needs the weak direction). Used by EditorDoc::BoardSlideTo when a drag would leap
+    const float mid = 0.5f * (aa + bb), half = std::sqrt(0.25f * (aa - bb) * (aa - bb) + ab * ab);
+    float x[2] = {0.f, 0.f};
+    if (minGain <= 0.f) {
+        const float det = aa * bb - ab * ab;
+        if (std::fabs(det) < 1e-6f) return;
+        x[0] = (av * bb - bv * ab) / det; x[1] = (bv * aa - av * ab) / det;
+    } else {
+        for (int k = 0; k < 2; k++) {
+            const float lam = k == 0 ? mid + half : mid - half;   // eigenvalue of [[aa, ab], [ab, bb]], largest first
+            if (lam < minGain) continue;
+            float e[2] = {k == 0 ? ab : lam - bb, k == 0 ? lam - aa : ab};   // its eigenvector
+            float l = std::sqrt(e[0] * e[0] + e[1] * e[1]);
+            if (l < 1e-9f) { e[0] = (k == 0) == (aa >= bb) ? 1.f : 0.f; e[1] = 1.f - e[0]; l = 1.f; }
+            e[0] /= l; e[1] /= l;
+            const float c = (e[0] * av + e[1] * bv) / lam;
+            x[0] += c * e[0]; x[1] += c * e[1];
+        }
+    }
     for (int k = 0; k < 2; k++) out[k] = x[k] < -kFootSlideMax ? -kFootSlideMax : x[k] > kFootSlideMax ? kFootSlideMax : x[k];
 }
 

@@ -47,7 +47,7 @@ Worst Sweep(const char* label, const char* handle, const char* root, const char*
         FigureVariant v; v.state = ST_Grind; v.trick = "BS_Tail";
         const std::string skel = ReadK(kDirK + "_skeleton.json"), fig = ReadK(kDirK + "_figures/" + FigureKey(v) + ".json");
         std::string err;
-        v.state = ST_Trick;   // 2026-12-08: free legs exist only in tricks and landings now (grind feet follow the game)
+        v.state = ST_Landing;   // 2026-12-08: free legs exist only in landings now (2026-12-09: tricks follow the game too)
         if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return w;
         d.NewClip(v);
         SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
@@ -93,91 +93,6 @@ Worst Sweep(const char* label, const char* handle, const char* root, const char*
 }
 }
 
-// owner, same day: with the pelvis lowered a lot the knee still turned over (measured: 59-69 deg in one cm of a foot
-// pull at -25 cm); SolveLeg now takes the knee's side from the leg's own bend
-TEST(ik_low_pelvis_never_turns_the_knee_over) {
-    for (float pel : {-15.f, -25.f, -35.f}) for (bool lock : {false, true}) {
-        const Worst w = Sweep("foot", "AMXX_L_Foot", "AMXX_L_Thigh", "AMXX_L_Calf", "AMXX_L_Foot", lock, false, false, pel);
-        CHECK(!w.fail && w.jump < 5.f && w.turn < 40.f);
-    }
-    for (float pel : {-15.f, -25.f, -35.f}) {
-        const Worst w = Sweep("knee", "AMXX_L_Calf", "AMXX_L_Thigh", "AMXX_L_Calf", "AMXX_L_Foot", false, true, false, pel);
-        CHECK(!w.fail && w.jump < 8.f && w.endMoved < 0.1f);
-    }
-}
-TEST(ik_pulls_never_turn_a_knee_or_elbow_over) {
-    for (float pel : {0.f, 1.f}) for (bool lock : {false, true}) {
-        const Worst w = Sweep("foot", "AMXX_L_Foot", "AMXX_L_Thigh", "AMXX_L_Calf", "AMXX_L_Foot", lock, false, false, pel);
-        CHECK(!w.fail && w.turn < 30.f && w.jump < 5.f);
-    }
-    for (float pel : {0.f, 1.f}) {
-        const Worst w = Sweep("knee", "AMXX_L_Calf", "AMXX_L_Thigh", "AMXX_L_Calf", "AMXX_L_Foot", false, true, false, pel);
-        CHECK(!w.fail && w.turn < kKneeSwivelMax + 3.f && w.endMoved < 0.1f);
-    }
-    const Worst h = Sweep("hand", "AMXX_L_Hand", "AMXX_L_UpperArm", "AMXX_L_Forearm", "AMXX_L_Hand", false, false, false, false);
-    CHECK(!h.fail && h.turn < 40.f && h.jump < 5.f);
-    const Worst e = Sweep("elbow", "AMXX_L_Forearm", "AMXX_L_UpperArm", "AMXX_L_Forearm", "AMXX_L_Hand", false, true, false, false);
-    CHECK(!e.fail && e.turn < kElbowSwivelMax + 3.f && e.endMoved < 0.1f);
-}
-
-// 2026-12-08 (owner chose: through the foot's slide): under a lowered pelvis the foot goes further than the unmoved hip's
-// reach, the rest as a slide of the foot (saved in the clip, played after the pelvis); within reach nothing is slid
-TEST(low_pelvis_foot_pull_goes_on_with_the_slide) {
-    for (const float pel : {-20.f, 0.f}) {
-        EditorDoc d;
-        FigureVariant v; v.state = ST_Grind; v.trick = "BS_Tail";
-        const std::string skel = ReadK(kDirK + "_skeleton.json"), fig = ReadK(kDirK + "_figures/" + FigureKey(v) + ".json");
-        std::string err;
-        v.state = ST_Trick;   // 2026-12-08: free legs exist only in tricks and landings now (grind feet follow the game)
-        if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return;
-        d.NewClip(v);
-        SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
-        const float t = d.HeldViewTime();
-        d.SetFeetSnap(false, t);
-        d.SetEditTime(t);
-        if (pel != 0.f) { const float o[3] = {0.f, 0.f, pel}; d.SetPendingPelvis(o); d.CommitKey(t); }
-        const int th = BoneK(d, "AMXX_L_Thigh"), ca = BoneK(d, "AMXX_L_Calf"), ft = BoneK(d, "AMXX_L_Foot");
-        std::vector<FTr> cs;
-        d.ComponentPose(t, cs, false);
-        auto bend = [&](const std::vector<FTr>& p) {   // 0 = straight leg
-            const float a[3] = {p[ca].px - p[th].px, p[ca].py - p[th].py, p[ca].pz - p[th].pz};
-            const float b[3] = {p[ft].px - p[ca].px, p[ft].py - p[ca].py, p[ft].pz - p[ca].pz};
-            const float la = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), lb = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
-            return std::acos(std::fmax(-1.f, std::fmin(1.f, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb)))) * 57.29578f;
-        };
-        const float bend0 = bend(cs);
-        const FTr f0 = cs[ft];
-        // away from the hip, sideways and forward, as far as the shown leg reaches
-        const float dir[3] = {f0.px - cs[th].px, f0.py - cs[th].py, 0.f};
-        const float l = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]);
-        const float target[3] = {f0.px + dir[0] / l * 25.f, f0.py + dir[1] / l * 25.f, f0.pz};
-        d.IkBegin(ft, t);
-        for (int i = 1; i <= 25; i++) {
-            const float k = i / 25.f;
-            const float p[3] = {f0.px + (target[0] - f0.px) * k, f0.py + (target[1] - f0.py) * k, f0.pz};
-            CHECK(d.IkMoveJoint(ft, p, false, false, t));
-            d.TakeKneeLimit();
-        }
-        d.IkEnd();
-        d.CommitKey(t);
-        d.ComponentPose(t, cs, false);
-        const float m = std::sqrt((cs[ft].px - target[0]) * (cs[ft].px - target[0]) + (cs[ft].py - target[1]) * (cs[ft].py - target[1]) +
-                                  (cs[ft].pz - target[2]) * (cs[ft].pz - target[2]));
-        const BoardFeet b = d.FeetAt(t);
-        std::printf("pelvis %+.0f: foot pulled 25 cm away, misses by %.1f cm, knee bend %.0f -> %.0f deg, slide %.1f %.1f\n", pel, m, bend0,
-                    bend(cs), b.slide[0][0], b.slide[0][1]);
-        if (pel != 0.f) {
-            CHECK(m < 3.f);
-            CHECK(bend(cs) < bend0 - 10.f);   // the knee opens
-            std::string e2;
-            Clip back;
-            CHECK(ParseClip(d.SaveText(e2), "c", back, e2) && EvalBoardFeet(back, t, true).Side(0));   // saved, played in game
-        } else {
-            CHECK(b.slide[0][0] == 0.f && b.slide[0][1] == 0.f);   // within reach: keys only
-        }
-    }
-}
-
 // review 2026-12-08: a knee pulled with the foot in place, its target taken all the way round the hip -> ankle line: the
 // knee stays at its limit, it never flips to the other side between two mouse moves (the turn wrapped at 180 deg)
 TEST(knee_taken_round_its_line_never_flips) {
@@ -185,7 +100,7 @@ TEST(knee_taken_round_its_line_never_flips) {
     FigureVariant v; v.state = ST_Grind; v.trick = "BS_Tail";
     const std::string skel = ReadK(kDirK + "_skeleton.json"), fig = ReadK(kDirK + "_figures/" + FigureKey(v) + ".json");
     std::string err;
-    v.state = ST_Trick;   // 2026-12-08: free legs exist only in tricks and landings now (grind feet follow the game)
+    v.state = ST_Landing;   // 2026-12-08: free legs exist only in landings now (2026-12-09: tricks follow the game too)
     if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return;
     d.NewClip(v);
     SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
@@ -229,45 +144,3 @@ TEST(knee_taken_round_its_line_never_flips) {
     CHECK(jump < 12.f);
 }
 
-// review 2026-12-08: with "Feet snap the board" on, a foot on the deck has no leg IK at all; a foot taken off the deck
-// (Detach) has, and a pull out of reach under a lowered pelvis must not leave a slide on it (no effect while it is free,
-// a jump once it is put back on the deck): it stops at the reach
-TEST(low_pelvis_pull_leaves_no_slide_on_a_free_foot_with_the_snap_on) {
-    EditorDoc d;
-    FigureVariant v; v.state = ST_Grind; v.trick = "BS_Tail";
-    const std::string skel = ReadK(kDirK + "_skeleton.json"), fig = ReadK(kDirK + "_figures/" + FigureKey(v) + ".json");
-    std::string err;
-    v.state = ST_Trick;   // 2026-12-08: free legs exist only in tricks and landings now (grind feet follow the game)
-    if (skel.empty() || fig.empty() || !d.LoadSkeleton(skel, err) || !d.LoadFigure(fig, v, err)) return;
-    d.NewClip(v);
-    SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
-    const float t = d.HeldViewTime();
-    d.SetEditTime(t);
-    d.SetFeetSnap(true, t);   // a trick reads off by default
-    d.Detach(0, t);
-    const BoardFeet b0 = d.FeetAt(t);
-    if (b0.Side(0) || !b0.snap) { std::printf("BS Tail: left foot still on the deck or snap off, skipped\n"); return; }
-    const float o[3] = {0.f, 0.f, -20.f};
-    d.SetPendingPelvis(o);
-    d.CommitKey(t);
-    const int th = BoneK(d, "AMXX_L_Thigh"), ft = BoneK(d, "AMXX_L_Foot");
-    std::vector<FTr> cs;
-    d.ComponentPose(t, cs, false);
-    const FTr f0 = cs[ft];
-    const float dir[3] = {f0.px - cs[th].px, f0.py - cs[th].py, 0.f};
-    const float l = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1]);
-    d.IkBegin(ft, t);
-    for (int i = 1; i <= 25; i++) {
-        const float p[3] = {f0.px + dir[0] / l * i, f0.py + dir[1] / l * i, f0.pz};
-        CHECK(d.IkMoveJoint(ft, p, false, false, t));
-        d.TakeKneeLimit();
-    }
-    d.IkEnd();
-    d.CommitKey(t);
-    std::string e2;
-    Clip back;
-    CHECK(ParseClip(d.SaveText(e2), "c", back, e2));
-    const BoardFeet b = EvalBoardFeet(back, t, true);
-    std::printf("free foot, snap on, pelvis -20: slide %.1f %.1f\n", b.slide[0][0], b.slide[0][1]);
-    CHECK(b.slide[0][0] == 0.f && b.slide[0][1] == 0.f);
-}

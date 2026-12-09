@@ -193,6 +193,14 @@ private:
     BoardFeet postFeet_;          // full values (the layers' weighted mean)
     float postFeetW_ = 1.f;       // 2026-12-05: their weight; PostApply blends the placed legs with the game's by it
     BoardPose postBoard_;
+    Quat postBoardReal_ = QIdent;   // 2026-12-10: the visible board's turn this frame (DeckTrust)
+    bool postBoardRealOk_ = false;
+    float postSeatGate_ = 1.f;      // 2026-12-10: 0 while the trick playing has not reached its landing marker (TrickSeatsAt)
+    // 2026-12-09 (owner: Ollie, the foot jumped as the pop took it off the deck in one frame): each foot's seat weight,
+    // going toward the gap's at most 1 / kSeatBlendS a second (seatOk_: it had one on the last frame); postDt_: that frame's dt
+    float seatW_[2] = {1.f, 1.f};
+    bool seatOk_[2] = {false, false};
+    float postDt_ = 0.f;
     // 2026-12-05 (owner: a flip trick out of a grind made the feet glitch): the deck of the last grind frame. Out of the
     // grind (blend-out) the feet stay on it, not on a deck that flips away.
     BoardPose lastBoard_;

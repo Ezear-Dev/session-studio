@@ -147,7 +147,8 @@ int EditorDoc::SeedLandingFromTrick(const Clip& trick, bool keepKeys) {
     clip_.mode = trick.mode;
     int count = 0;
     for (const Track& tr : trick.tracks) {
-        if (!EditableName(tr.bone)) continue;
+        // 2026-12-10: an older trick clip's leg keys go on into its landing as before (Studio keys no legs any more)
+        if (!EditableName(tr.bone) && !IsLegBone(tr.bone)) continue;
         const Quat q0 = EvalClipTrack(trick, tr, end, false);
         if (trick.mode == Mode::Additive && IsIdent(q0)) continue;   // nothing to carry over
         int idx = -1;
@@ -182,4 +183,50 @@ int EditorDoc::SeedLandingFromTrick(const Clip& trick, bool keepKeys) {
         }
     }
     return count;
+}
+
+// 2026-12-10 (honest preview): the game's own landing (locked) after a trick that ends with its moves still on (foot
+// moves kept after the catch, arms, pelvis): in game the trick's layer is not cut, it fades out over its blend-out while
+// the game's landing plays. Shown the same way: what the trick adds to the game's pose at its end (each bone in its
+// parent's frame, as an additive layer), faded with the player's curve (EaseSine of the layer weight) over blendOut
+void EditorDoc::LockedLandingPose(float t, const EditorDoc& trick, std::vector<FTr>& out) const {
+    OriginPose(t, out);
+    const int n = BoneCount();
+    const float fade = trick.clip_.blendOut;
+    if (n == 0 || trick.BoneCount() != n || !trick.IsTrickClip() || !trick.HasFigure() || !(fade > 0.f) || t >= fade) return;
+    const float w = EaseSine(1.f - std::max(0.f, t) / fade);
+    if (w <= 1e-4f) return;
+    const Clip& tc = trick.clip_;
+    float te = tc.markers.ok ? tc.markers.ground : tc.duration;
+    if (!(te > 0.f) || te > tc.duration) te = tc.duration;
+    std::vector<FTr> seen, game;
+    trick.ComponentPose(te, seen, false);
+    trick.ComponentPose(te, game, true);   // the ghost: the game's pose there
+    if ((int)seen.size() != n || (int)game.size() != n) return;
+    std::vector<Quat> lq(n);
+    std::vector<float> lp((size_t)n * 3, 0.f);
+    auto local = [&](const std::vector<FTr>& cs, int b, Quat& q, float p[3]) {
+        const int pa = skel_.parents[b];
+        float v[3] = {cs[b].px, cs[b].py, cs[b].pz};
+        q = TrQ(cs[b]);
+        if (pa >= 0) {
+            const Quat qp = QInv(TrQ(cs[pa]));
+            q = QNorm(QMul(qp, q));
+            v[0] -= cs[pa].px; v[1] -= cs[pa].py; v[2] -= cs[pa].pz;
+            QRotVec(qp, v[0], v[1], v[2]);
+        }
+        p[0] = v[0]; p[1] = v[1]; p[2] = v[2];
+    };
+    for (int b = 0; b < n; b++) {
+        Quat qo, qs, qg;
+        float po[3], ps[3], pg[3];
+        local(out, b, qo, po);
+        local(seen, b, qs, ps);
+        local(game, b, qg, pg);
+        const Quat delta = QNorm(QMul(QInv(qg), qs));
+        lq[b] = QNorm(QMul(qo, QSlerp(QIdent, delta, w)));
+        for (int k = 0; k < 3; k++) lp[(size_t)b * 3 + k] = po[k] + (ps[k] - pg[k]) * w;
+    }
+    std::vector<char> dirty(n, 1);
+    ToComponent(out.data(), skel_.parents.data(), n, lq.data(), (const float (*)[3])lp.data(), (const bool*)dirty.data());
 }

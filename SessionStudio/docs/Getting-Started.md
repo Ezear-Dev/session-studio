@@ -89,7 +89,8 @@ by itself, the trick and its landing together. Your clips are not changed.
 
 - **Clip settings** (button at the top right of the 3D view, next to **Inspector**): the clip's name, mode, length,
   lock start and end, landing, copy to another variant.
-- **Legs** can only be edited in trick and landing clips. On the ground, the feet must stay on the board.
+- **Feet**: on the board (tricks, landings, grinds, manuals...) a foot is moved from where the game puts it (slide, turn,
+  heel / toes, roll, rise, knee) so it keeps following the board; legs are not posed bone by bone there.
 - **Add / Replace** (Clip settings): "Add" sits on top of the game's movement and keeps its small variations; "Replace"
   forces exactly your pose.
 - **Regular and goofy** (Clip settings): tick it so the clip also plays for the other foot, mirrored. Think of it

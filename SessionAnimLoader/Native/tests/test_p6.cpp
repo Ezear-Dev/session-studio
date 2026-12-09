@@ -310,7 +310,8 @@ TEST(p6_editor_seed_keys) {
     CHECK(times.size() == 3);
     if (times.size() == 3) { CHECK_NEAR(times[1], 6 / 30.f, 1e-4); CHECK_NEAR(times[2], 24 / 30.f, 1e-4); }
     // replace mode: the seeded pose is the game's pose at those instants
-    const int calf = [&] { for (int b = 0; b < d.BoneCount(); b++) if (d.skeleton().names[b] == "AMXX_L_Calf") return b; return -1; }();
+    // 2026-12-09: an arm (a trick's legs are not keyed: its feet follow the game)
+    const int calf = [&] { for (int b = 0; b < d.BoneCount(); b++) if (d.skeleton().names[b] == "AMXX_L_Forearm") return b; return -1; }();
     CHECK(calf >= 0 && d.TrackOf(calf) != nullptr);
     if (calf >= 0) CHECK(std::fabs(QDot(d.Edited(calf, 6 / 30.f), d.OriginForClip(calf, 6 / 30.f))) > 0.9999f);
     CHECK(d.SeedKeys() == 0);   // only once

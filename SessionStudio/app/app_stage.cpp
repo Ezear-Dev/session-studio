@@ -371,7 +371,7 @@ void App::ViewPanel() {
     std::vector<FTr> cs, gh;
     doc_.ComponentPose(t_, cs, false);
     const bool landLockedHere = LandingLockedHere();   // 2026-11-27: the game's landing is shown, nothing is posed
-    if (landLockedHere) doc_.OriginPose(t_, cs);
+    if (landLockedHere) doc_.LockedLandingPose(t_, comp_.doc, cs);   // 2026-12-10: the trick fades out over it, as in game
     if (originFocus_) doc_.OriginPose(originT_, gh); else doc_.ComponentPose(t_, gh, true);
     std::vector<FTr> dcs(n), dgh(n);
     for (int b = 0; b < n; b++) { dcs[b] = Disp(cs[b]); dgh[b] = Disp(gh[b]); }

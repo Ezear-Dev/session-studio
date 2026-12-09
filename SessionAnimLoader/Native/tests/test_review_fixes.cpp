@@ -60,22 +60,6 @@ TEST(review_discard_gives_the_pelvis_turn_back) {
     CHECK(!d.clip().pelvisRot.empty());
 }
 
-TEST(review_free_knee_with_the_pelvis_moved_does_not_jump) {
-    EditorDoc d;
-    CHECK(Open(d, ST_Trick));
-    d.clip().pelvis.push_back(PosKey{0.f, {4.f, 3.f, -9.f}, true});
-    CHECK(d.SetPelvisRot(kTurn, 0.5f));
-    const int knee = Idx("AMXX_L_Calf");
-    std::vector<FTr> a, b;
-    d.ComponentPose(0.5f, a, false);
-    const float target[3] = {a[knee].px, a[knee].py, a[knee].pz};
-    d.IkBegin(knee, 0.5f);
-    CHECK(d.IkMoveJoint(knee, target, false, false, 0.5f));
-    d.IkEnd();
-    d.ComponentPose(0.5f, b, false);
-    CHECK(D(a[knee], b[knee]) < 1.f);
-}
-
 TEST(review_ring_pose_has_the_pelvis_turn) {
     EditorDoc d;
     CHECK(Open(d, ST_Grind));

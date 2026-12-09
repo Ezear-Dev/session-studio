@@ -104,7 +104,7 @@ void Player::DrawGrind(const ClipSet& set, const GameState& gs) {
 // 2026-12-05: out of a grind the feet follow the visible deck while its up is within 45 deg of the skater's (BlendLayers)
 // ... and turns toward it at most this fast (an ollie or the next grind's tilt: a few deg per frame; the end of a flip,
 // back from where the feet stopped following it: no jump)
-constexpr float kDeckTurnDegPerS = 720.f;
+// (kDeckTurnDegPerS: board.h, 2026-12-09, shared with the editor)
 
 void Player::SetRig(const int* parent, int n, MirrorMap map) {
     if (n < 0) n = 0;
@@ -470,6 +470,7 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
     const bool haveHip = rig_.Ok() && HipAxis(cs, rig_, hip);
     BoardFeet feet;   // v0.32: boardFeet of the layers, weighted, on the skater's own legs
     float snapW = -1.f, feetW = 0.f;
+    float seatOkW = 0.f;   // 2026-12-10: the part of feetW whose layer lets the feet be seated now (TrickSeatsAt)
     bool anyKnee = false;
     float onW[2] = {0.f, 0.f};   // how much each foot is attached to the deck (weighted, as the values)
     for (int i = 0; i < nLayers_; i++) {
@@ -507,11 +508,15 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             for (int k = 0; k < 3; k++) pelRot[k] += a[k] * lw;
             anyPel = true;
         }
-        const float fw = L.trick ? lw : lw * legMul;   // 2026-12-08: a stand-in's board feet go back with its legs
+        // 2026-12-08: a stand-in's board feet go back with its legs. 2026-12-09: a trick whose feet follow the game's
+        // (autoSeat) gives them back with its legs at the catch too; an older trick with the snap on keeps them to the end
+        const float fw = L.trick && !L.feet.autoSeat ? lw : lw * legMul;
         if (L.feet.Any() && rig_.Ok() && fw > 0.f) {   // a mirrored clip: its left leg is our right one (measured on this pose)
             const BoardFeet f = L.mirrored ? MirrorBoardFeet(cs, rig_, L.feet) : L.feet;
             if (fw > snapW) { snapW = fw; feet.snap = f.snap; feet.autoSeat = f.autoSeat; }   // the strongest layer says whether the feet snap
             feetW += fw;
+            if (L.clip && TrickSeatsAt(L.trick, L.clip->markers.ok, L.clip->markers.land, L.tPlay)) seatOkW += fw;   // 2026-12-10
+            else if (!L.clip) seatOkW += fw;
             for (int s = 0; s < 2; s++) {
                 feet.placed[s] = feet.placed[s] || f.placed[s];
                 feet.knee[s] += f.knee[s] * fw;
@@ -571,6 +576,8 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
             grindEntryW_ = postFeetW_;   // the next grind starts from here
         }
         postFeet_ = feet;
+        postSeatGate_ = feetW > 1e-4f ? (seatOkW > feetW ? 1.f : seatOkW / feetW) : 1.f;   // 2026-12-10
+        postDt_ = dt > 0.f ? dt : 0.f;   // 2026-12-09: the seat weight's step
         float up[3] = {0.f, 0.f, 1.f};
         QRotVec(gs.board.q, up[0], up[1], up[2]);
         // the deck the feet are placed on (lastBoard_): where the visible board is; turned toward it, at most
@@ -586,6 +593,8 @@ int Player::BlendLayers(FTr* cs, const ClipSet* set, const GameState& gs, float 
         }
         postBoardOk_ = lastBoardOk_;
         postBoard_ = lastBoard_;
+        postBoardRealOk_ = gs.boardOk;   // 2026-12-10: the visible board, to trust the deck only near it (DeckTrust)
+        if (gs.boardOk) postBoardReal_ = gs.board.q;
         feetReady_ = true;
     };
     if (!any && !anyPel && anyKnee) {   // only boardFeet
@@ -933,11 +942,21 @@ int Player::PostApply(FTr* cs, int n) {
         FTr* game = postGame_;
         if (w < 0.999f) std::memcpy(game, cs, sizeof(FTr) * n_);
         const bool ref = RefOffsetsForFeet(cs);
-        const bool placed = ApplyBoardFeet(cs, n_, rig_, postFeet_, postBoardOk_ && (postFeet_.snap || postFeet_.autoSeat) ? &postBoard_ : nullptr, &probe_);
+        const bool deck = postBoardOk_ && (postFeet_.snap || postFeet_.autoSeat);
+        // 2026-12-09: each foot's seat weight goes toward its gap's in at least kSeatBlendS (no jump when a pop takes the
+        // game's sole off the deck in one frame); a foot not placed on the last frame starts from its gap's
+        for (int s = 0; s < 2; s++) {
+            if (!deck || !postFeet_.autoSeat || !postFeet_.Side(s)) { seatOk_[s] = false; continue; }
+            const float target = SeatTarget(SoleGapOverDeck(cs, rig_, s, postBoard_), postBoardRealOk_ ? DeckTrust(postBoard_.q, postBoardReal_) : 1.f) * postSeatGate_;   // 2026-12-10
+            seatW_[s] = seatOk_[s] ? Toward(seatW_[s], target, postDt_ / kSeatBlendS) : target;
+            seatOk_[s] = true;
+            postFeet_.seatW[s] = seatW_[s];
+        }
+        const bool placed = ApplyBoardFeet(cs, n_, rig_, postFeet_, deck ? &postBoard_ : nullptr, &probe_);
         if (placed) count += 4;
         // 2026-12-09 (review): the reference offsets are blended back by the layer's weight too, placed feet or not
         if ((placed || ref) && w < 0.999f) BlendLegsToward(cs, game, w);
-    }
+    } else seatOk_[0] = seatOk_[1] = false;   // no feet this frame: the next ones start from the gap again
     return count;
 }
 

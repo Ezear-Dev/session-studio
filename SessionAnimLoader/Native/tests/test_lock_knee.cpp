@@ -30,7 +30,7 @@ bool Setup(EditorDoc& d, bool snap, float deckZ = 7.f, Quat deckQ = QIdent) {
         r.board.push_back(bp);
     }
     std::string err;
-    FigureVariant v; v.state = snap ? ST_Grind : ST_Trick; v.trick = "BS_Smith";   // 2026-12-08: free feet are a trick's now
+    FigureVariant v; v.state = snap ? ST_Grind : ST_Landing; v.trick = "BS_Smith";   // 2026-12-08: free feet are a landing's now (2026-12-09)
     if (!d.LoadSkeleton(SkeletonToJson(s), err) || !d.LoadFigure(FigureToJson(r), v, err)) { std::puts(err.c_str()); return false; }
     d.NewClip(v);
     d.clip().boardFeet.snap = snap;
@@ -61,49 +61,6 @@ TEST(lock_knee_solver_never_moves_or_inverts_the_knee) {
         for (int k = 0; k < 3; k++) prev[k] = got[k];
     }
     CHECK(worst < 70.f);   // one jump at most where the target passes behind the fully folded leg
-}
-
-TEST(lock_knee_free_foot) {
-    EditorDoc d;
-    CHECK(Setup(d, false));
-    const float t = d.HeldViewTime();
-    const int foot = LIdx("AMXX_L_Foot"), calf = LIdx("AMXX_L_Calf");
-    std::vector<FTr> a, b;
-    d.ComponentPose(t, a, false);
-    float target[3]; P3(a[foot], target); target[0] += 9.f; target[2] += 3.f;
-    // off: the usual pull, the knee follows
-    d.IkBegin(foot, t);
-    CHECK(d.IkMoveJoint(foot, target, true, false, t));
-    d.ComponentPose(t, b, false);
-    CHECK(Gap(a[calf], b[calf]) > 1.f && Gap(b[foot], target) < 0.5f);
-    d.IkEnd();
-    d.DiscardPending();
-    // on: the knee stays, the foot goes to the nearest point one shin from it, and says so
-    d.lockKnee = true;
-    d.IkBegin(foot, t);
-    CHECK(d.IkMoveJoint(foot, target, true, false, t));
-    d.ComponentPose(t, b, false);
-    CHECK(Gap(a[calf], b[calf]) < 0.05f);
-    CHECK_NEAR(Gap(b[calf], b[foot]), Gap(a[calf], a[foot]), 0.05);
-    // a place one shin from the knee (the leg bent 20 degrees more) is reached exactly
-    const int thigh = LIdx("AMXX_L_Thigh");
-    const float th[3] = {a[calf].px - a[thigh].px, a[calf].py - a[thigh].py, a[calf].pz - a[thigh].pz};
-    float sh[3] = {a[foot].px - a[calf].px, a[foot].py - a[calf].py, a[foot].pz - a[calf].pz};
-    float hinge[3] = {th[1] * sh[2] - th[2] * sh[1], th[2] * sh[0] - th[0] * sh[2], th[0] * sh[1] - th[1] * sh[0]};
-    const float hl = std::sqrt(hinge[0] * hinge[0] + hinge[1] * hinge[1] + hinge[2] * hinge[2]);
-    CHECK(hl > 1.f);
-    for (float& v : hinge) v /= hl;
-    QRotVec(AxisAngleDeg(hinge, 20.f), sh[0], sh[1], sh[2]);
-    const float onBall[3] = {a[calf].px + sh[0], a[calf].py + sh[1], a[calf].pz + sh[2]};
-    CHECK(d.IkMoveJoint(foot, onBall, true, false, t));
-    d.ComponentPose(t, b, false);
-    CHECK(Gap(a[calf], b[calf]) < 0.05f && Gap(b[foot], onBall) < 0.1f);
-    float far[3] = {target[0] + 60.f, target[1], target[2]};
-    CHECK(d.IkMoveJoint(foot, far, true, false, t));
-    CHECK(d.TakeKneeLimit());
-    d.ComponentPose(t, b, false);
-    CHECK(Gap(a[calf], b[calf]) < 0.05f);
-    d.IkEnd();
 }
 
 // on the real recordings of this PC's game (skipped without them)
@@ -158,33 +115,6 @@ TEST(lock_knee_foot_on_the_board) {
     std::puts("");
     CHECK(lockedSum < 0.5f * freeSum);
     CHECK(worstLocked < 1.5f);
-}
-
-TEST(foot_pulled_under_a_moved_pelvis_does_not_make_the_knee_jump) {
-    EditorDoc d;
-    CHECK(Setup(d, false));
-    const float t = d.HeldViewTime();
-    const float down[3] = {0.f, 0.f, -12.f};
-    d.SetPendingPelvis(down);
-    d.CommitKey(t);
-    const int foot = LIdx("AMXX_L_Foot"), calf = LIdx("AMXX_L_Calf");
-    std::vector<FTr> cs;
-    d.ComponentPose(t, cs, false);
-    float start[3]; P3(cs[foot], start);
-    float lastK[3]; P3(cs[calf], lastK);
-    float worst = 0.f;
-    d.IkBegin(foot, t);
-    for (int i = 1; i <= 96; i++) {   // a 12 cm loop in 1 cm steps, partly out of reach
-        const float a = i / 96.f * 6.2831853f;
-        const float to[3] = {start[0] + 8.f * (std::cos(a) - 1.f), start[1], start[2] + 12.f * std::sin(a) - 6.f * std::sin(a * 0.5f)};
-        CHECK(d.IkMoveJoint(foot, to, true, true, t));
-        d.ComponentPose(t, cs, false);
-        if (i > 1) worst = std::fmax(worst, Gap(cs[calf], lastK));
-        P3(cs[calf], lastK);
-    }
-    d.IkEnd();
-    std::printf("foot loop under a lowered pelvis: worst knee step %.2f cm\n", worst);
-    CHECK(worst < 6.f);
 }
 
 // a free foot keyed next to the deck attaches again: exactly the same with "Lock knee" on (real recordings)

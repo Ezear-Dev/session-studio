@@ -156,8 +156,9 @@ TEST(endpose_landing_cover_of_all_variants) {
 
 TEST(legs_frozen_from_the_catch_in_trick_clips) {
     EditorDoc d; SetupTrick(d);
+    d.clip().legsAfterCatch = false;   // an older clip (2026-12-10: new trick clips keep their legs after the catch)
     const int foot = Bone(d, "AMXX_R_Foot"), arm = Bone(d, "AMXX_R_UpperArm");
-    CHECK(foot >= 0 && d.IsEditable(foot));
+    CHECK(foot >= 0 && !d.IsEditable(foot));   // 2026-12-09: a trick's feet follow the game (an older clip's leg keys still play)
     CHECK(!d.LegFrozenAt(foot, 0.30f));   // before the catch (frame 14 = 0.467 s)
     CHECK(d.LegFrozenAt(foot, 0.53f));    // after it: the game takes the legs back
     CHECK(!d.LegFrozenAt(arm, 0.53f));
@@ -171,7 +172,7 @@ TEST(legs_frozen_from_the_catch_in_trick_clips) {
 TEST(endpose_trick_legs_ignored_after_the_catch) {
     EditorDoc d; SetupTrick(d);
     const int calf = Bone(d, "AMXX_L_Calf");
-    CHECK(d.IsEditable(calf));
+    CHECK(calf >= 0 && !d.IsEditable(calf));   // 2026-12-09: an older clip's leg keys (put directly)
     KeyDeg(d, calf, 0.f, 0.f); KeyDeg(d, calf, 10 * kF, 40.f);   // a leg key before the catch, held to the end
     CHECK(d.EndIssues(nullptr, false).empty());
 }
@@ -185,17 +186,19 @@ TEST(endpose_legs_kept_after_the_catch_are_locked_and_reported) {
     CHECK(d.clip().legsAfterCatch && d.LockEnds());
     KeyDeg(d, calf, 0.f, 0.f); KeyDeg(d, calf, 10 * kF, 40.f);   // direct edits: applied by locking again
     d.SetLockEnds(false); d.SetLockEnds(true);
-    bool lockedBack = false;   // locked start and end: the leg gets its end key at the game's pose
+    bool lockedBack = false;   // 2026-12-10: an older clip's leg track is locked (never written): its keys stay as saved
     for (const Track& tr : d.clip().tracks)
         if (tr.bone == "AMXX_L_Calf")
             for (const Key& k : tr.keys) lockedBack |= std::fabs(k.t - end) < 1e-3f && std::fabs(k.q.w) > 0.9999f;
-    CHECK(lockedBack);
+    CHECK(!lockedBack && d.OldLegKeys());   // the Feet card offers "Convert to foot moves"
     EditorDoc o; SetupTrick(o);
     SetClipExtraBool(o.clip(), "lockEnds", false);
     o.SetLegsAfterCatch(true);
     KeyDeg(o, calf, 0.f, 0.f); KeyDeg(o, calf, 10 * kF, 40.f);   // held to the end, no lock
     const auto v = o.EndIssues(nullptr, false);
-    CHECK(v.size() == 1u && v[0].kind == EditorDoc::EndIssue::TrickEndNoLanding && HasBone(v[0], calf));
+    // 2026-12-09: a trick's leg keys are an older clip's: not reported bone by bone (not editable), the Feet card offers
+    // "Convert to foot moves" instead
+    CHECK(v.empty() && o.OldLegKeys());
     o.SetLegsAfterCatch(false);
     CHECK(o.EndIssues(nullptr, false).empty());                  // the game takes the legs back: nothing to report
 }

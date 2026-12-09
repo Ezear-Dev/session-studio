@@ -210,6 +210,35 @@ bool EditorDoc::BoardSlideTo(int side, const float target[3], float t) {
             sl[0] = s2[0]; sl[1] = s2[1]; err = err2;
             for (int k = 0; k < 3; k++) e[k] = e2[k];
         }
+        // 2026-12-10 (owner: since the tricks follow the game's feet the foot LEAPS as soon as it is dragged; Ollie at the pop):
+        // with the board leaned against a level foot one slide axis barely moves the foot along the deck, so 3 cm of drag
+        // asked 28 cm of slide and the foot went 15 cm. A solution that moves the foot much more than the drag asked is
+        // dropped for one linearised round the current slide, leaving out the direction the slides can hardly produce
+        auto ankleAt = [&](const float s2[2], float a[3]) {
+            BoardFeet trial = w;
+            trial.slide[side][0] = s2[0];
+            trial.slide[side][1] = s2[1];
+            std::vector<FTr> now;
+            feetOverride_ = &trial;
+            ComponentPose(t, now, false);
+            feetOverride_ = nullptr;
+            if ((int)now.size() <= fb) { a[0] = a[1] = a[2] = 0.f; return false; }
+            for (int k = 0; k < 3; k++) a[k] = (&now[fb].px)[k];
+            return true;
+        };
+        float at0[3], at1[3];
+        if (ankleAt(w.slide[side], at0) && ankleAt(sl, at1)) {
+            auto dist = [](const float p[3], const float q[3]) { return std::sqrt((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2])); };
+            if (dist(at1, at0) > 2.f * dist(target, at0) + 1.f) {
+                std::vector<FTr> csNow;
+                feetOverride_ = &w;
+                ComponentPose(t, csNow, false);
+                feetOverride_ = nullptr;
+                float d[2];
+                FootSlideToward(csNow.data(), rig_, side, target, d, dk, 0.1f);
+                for (int k = 0; k < 2; k++) sl[k] = std::clamp(w.slide[side][k] + d[k], -kFootSlideMax, kFootSlideMax);
+            }
+        }
     }
     w.slide[side][0] = Tenth(sl[0]);
     w.slide[side][1] = Tenth(sl[1]);
@@ -1399,6 +1428,8 @@ bool EditorDoc::ConvertLegKeys(float t, float* worstCm, float* worstDeg) {
         times.push_back(0.f);
         std::sort(times.begin(), times.end());
         times.erase(std::unique(times.begin(), times.end(), [](float a, float b) { return std::fabs(a - b) < kKeyEps; }), times.end());
+        // 2026-12-09: a trick's legs are the game's after the catch: nothing to convert there
+        if (IsTrickClip()) times.erase(std::remove_if(times.begin(), times.end(), [&](float at) { return at > 0.f && LegWeightAt(at) <= 0.f; }), times.end());
     }
     Checkpoint("leg keys to foot moves");
     for (auto it = pending_.begin(); it != pending_.end();) it = IsLegBone(skel_.names[it->first]) ? pending_.erase(it) : std::next(it);

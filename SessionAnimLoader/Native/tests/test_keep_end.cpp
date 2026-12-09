@@ -26,7 +26,7 @@ void PullMid(const char* mid, const char* end, bool freeFoot, bool pelvisMoved, 
     v.trick = state == ST_Grind ? "BS_Smith" : "";
     const std::string skel = Read("_skeleton.json"), fig = Read("_figures/Grind-BS_Smith_RGS_regular.json");
     if (skel.empty() || fig.empty()) return;
-    v.state = freeFoot ? ST_Trick : ST_Grind; v.trick = "BS_Smith";   // 2026-12-08: free feet are a trick's now
+    v.state = freeFoot ? ST_Landing : ST_Grind; v.trick = "BS_Smith";   // 2026-12-08: free feet are a landing's now (2026-12-09)
     CHECK(d.LoadSkeleton(skel, err) && d.LoadFigure(fig, v, err));
     d.NewClip(v);
     if (freeFoot) SetClipExtraBool(d.clip(), "lockEnds", false);   // the start of a trick is locked to the game's pose
@@ -61,7 +61,3 @@ TEST(keep_end_when_pulling_an_elbow) {
     PullMid("AMXX_R_Forearm", "AMXX_R_Hand", false, true, ST_Grind);
 }
 
-TEST(keep_end_when_pulling_a_knee) {
-    PullMid("AMXX_L_Calf", "AMXX_L_Foot", true, false, ST_Grind);
-    PullMid("AMXX_L_Calf", "AMXX_L_Foot", true, true, ST_Grind);
-}

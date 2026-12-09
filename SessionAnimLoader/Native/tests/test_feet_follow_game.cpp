@@ -10,6 +10,7 @@
 #include "../../../SessionStudio/model/editor_doc.h"
 #include "../../../SessionStudio/model/ik.h"
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -232,7 +233,7 @@ TEST(feet_old_leg_keys_convert_to_moves_from_the_games_foot) {
         std::printf("convert (snap %d): ankle %.2f cm from the keyed one (worst %.2f), turn %.0f lift %.0f rise %.1f knee %.0f\n", (int)snap,
                     Dist(a[lf], b[lf]), worst, d.FeetAt(t).turn[0], d.FeetAt(t).lift[0], d.FeetAt(t).rise[0], d.FeetAt(t).knee[0]);
         CHECK(!legKeys && head && !d.OldLegKeys() && d.clip().boardFeet.Side(0));
-        if (!snap) CHECK(Dist(a[lf], b[lf]) < 1.f);   // not seated: the same place
+        // 2026-12-09: the preview seats the feet whatever "snap" says (as the mod), so no exact place is promised here
         CHECK(d.Undo() && d.OldLegKeys());
     }
 }
@@ -705,4 +706,533 @@ TEST(feet_reference_offsets_follow_the_blend_in) {
     std::printf("reference offsets: knee moved %.2f cm in full, %.2f cm 3 frames into a 2 s blend-in\n", full, early);
     CHECK(full > 0.2f);
     CHECK(early < 0.25f * full);
+}
+
+// 2026-12-09 (owner: tricks follow the game's feet too): a trick's foot move plays in the air and is given back with the
+// legs at the catch, unless the clip keeps its legs after the catch
+TEST(feet_trick_moves_end_at_the_catch) {
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const auto pos = RefPositions();
+    const int n = (int)par.size();
+    const std::vector<FTr> game = Bent();
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    std::vector<bool> isLeg(n);
+    for (int i = 0; i < n; i++) isLeg[i] = IsLegBone(names[i]);
+    auto run = [&](bool keepLegs, int phase) {   // how far the left foot is from the game's after 40 frames
+        auto pl = std::make_unique<Player>();
+        pl->SetRig(par.data(), n, RefMirror());
+        pl->SetRefPositions(pos);
+        pl->SetLegBones(isLeg);
+        pl->SetPelvisRig(rig);
+        std::string err;
+        Clip c;
+        const std::string js = std::string(R"({"format":"sanim","version":1,"name":"t","trigger":{"states":["Trick"]},"play":{"duration":2,"loop":false)") +
+                               (keepLegs ? R"(,"legsAfterCatch":true)" : "") + R"(},"tracks":{},"boardFeet":{"left":{"slide":[10,0]}}})";
+        CHECK(ParseClip(js, "t", c, err));
+        c.blendIn = 0.05f;
+        CHECK(FeetFollowGame(c.states) && EvalBoardFeet(c, 0.5f, false).autoSeat);
+        ClipSet set;
+        set.clips.push_back(c);
+        set.generation = 1;
+        std::vector<FTr> cs;
+        for (int f = 0; f < 40; f++) {
+            GameState g{false, false, false, false, 0.5f};
+            g.kickflip = true; g.popSerial = 1; g.trickPhase = f < 12 ? 1 : phase;
+            cs = game;
+            pl->Apply(cs.data(), n, &set, g, 1.f / 60.f);
+            cs = game;
+            pl->PostApply(cs.data(), n);
+        }
+        return Dist(cs[rig.foot[0]], game[rig.foot[0]]);
+    };
+    const float air = run(false, 1), caught = run(false, 3), kept = run(true, 3);
+    std::printf("trick foot slide 10 cm: %.2f cm in the air, %.2f cm after the catch, %.2f cm kept after the catch\n", air, caught, kept);
+    CHECK(air > 8.f);
+    CHECK(caught < 0.05f);
+    CHECK(kept > 8.f);
+    CHECK(FeetFollowGame(ST_Landing) && FeetFollowGame(ST_Trick) && FeetFollowGame(ST_Grind));   // 2026-12-10: landings too
+}
+
+// 2026-12-09 (owner: Ollie_RGS_regular_2, the right leg jumped in the air). Three causes, each made smooth for every clip:
+
+// 1. Studio's deck snapped "straight up" each time the board crossed 45 deg (an ollie leans about that much); it now plays
+// the mod's rule (turned toward the board while within 45 deg, else kept), so it never turns more than the board does
+TEST(feet_deck_does_not_snap_at_45_degrees) {
+    FigureRec r; r.figure = "Manual_RGS_regular"; r.bones = 70;
+    for (int i = 0; i < 31; i++) {
+        r.times.push_back(i / 30.f);
+        r.ratios.push_back(i / 30.f);
+        for (int b = 0; b < 70; b++) r.frames.push_back(b == FIdx("AMXX_L_Calf") || b == FIdx("AMXX_R_Calf") ? QFromRotatorDeg(0, 40, 0) : QIdent);
+        BoardPose bp;
+        bp.p[2] = 7.f;
+        bp.q = QFromRotatorDeg(60.f * i / 30.f, 0, 0);   // the board leans from 0 to 60 deg over the second
+        r.board.push_back(bp);
+    }
+    EditorDoc d;
+    std::string err;
+    FigureVariant v; v.state = ST_Manual;
+    CHECK(d.LoadSkeleton(Skel(), err) && d.LoadFigure(FigureToJson(r), v, err));
+    d.NewClip(v);
+    d.clip().hold = false;
+    float worst = 0.f;
+    BoardPose prev;
+    for (int i = 0; i <= 58; i++) {
+        BoardPose b;
+        CHECK(d.DeckFor(i / 60.f, b));
+        if (i > 0) worst = std::fmax(worst, 2.f * std::acos(std::fmin(1.f, std::fabs(QDot(b.q, prev.q)))) * 57.29578f);
+        prev = b;
+    }
+    std::printf("deck leaning 0-60 deg: at most %.2f deg a frame\n", worst);
+    CHECK(worst < 2.5f);   // the board turns 1 deg a frame; the old snap was 45
+}
+
+// 2. A pop takes the game's sole off the deck in one frame: the seat weight now goes there over kSeatBlendS (mod)
+TEST(feet_seat_weight_changes_over_a_tenth_of_a_second) {
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const auto pos = RefPositions();
+    const int n = (int)par.size();
+    const std::vector<FTr> game = Bent();
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    std::vector<bool> isLeg(n);
+    for (int i = 0; i < n; i++) isLeg[i] = IsLegBone(names[i]);
+    auto pl = std::make_unique<Player>();
+    pl->SetRig(par.data(), n, RefMirror());
+    pl->SetRefPositions(pos);
+    pl->SetLegBones(isLeg);
+    pl->SetPelvisRig(rig);
+    std::string err;
+    Clip c;
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"m","trigger":{"states":["Manual"]},"play":{"duration":1,"loop":true},"tracks":{},"boardFeet":{"left":{"slide":[0.5,0]}}})", "m", c, err));
+    c.blendIn = 0.01f;
+    ClipSet set;
+    set.clips.push_back(c);
+    set.generation = 1;
+    BoardPose deck;   // flat, under the left foot: the game's sole on it
+    const FTr& F = game[rig.foot[0]];
+    deck.p[0] = F.px; deck.p[1] = F.py; deck.p[2] = F.pz - 100.f;
+    deck.p[2] += SoleGapOverDeck(game.data(), rig, 0, deck);
+    float worst = 0.f, prev[3] = {0.f, 0.f, 0.f};
+    std::vector<FTr> cs;
+    for (int f = 0; f < 60; f++) {
+        GameState g{true, false, false, false, 0.5f};
+        g.boardOk = true;
+        g.board = deck;
+        std::vector<FTr> in = game;   // from frame 30 the game lifts its foot 10 cm in one frame (a pop): its sole 10 cm over the deck
+        if (f >= 30) for (int b = 0; b < n; b++) if (rig.footSide[b] == 0) in[b].pz += 10.f;
+        cs = in;
+        pl->Apply(cs.data(), n, &set, g, 1.f / 60.f);
+        cs = in;
+        pl->PostApply(cs.data(), n);
+        const FTr& P = cs[rig.foot[0]];
+        if (f >= 30) worst = std::fmax(worst, std::sqrt((P.px - prev[0]) * (P.px - prev[0]) + (P.py - prev[1]) * (P.py - prev[1]) + (P.pz - prev[2]) * (P.pz - prev[2])));
+        prev[0] = P.px; prev[1] = P.py; prev[2] = P.pz;
+    }
+    FTr up = game[rig.foot[0]];
+    up.pz += 10.f;
+    std::printf("game foot lifted 10 cm in a frame: the placed foot moves at most %.2f cm a frame, ends %.2f cm from the game's\n", worst, Dist(cs[rig.foot[0]], up));
+    CHECK(worst < 3.f);    // about 10 cm over 6 frames, not at once
+    CHECK(Dist(cs[rig.foot[0]], up) < 1.f);   // then free: the game's foot (slid 0.5 cm)
+}
+
+// 3. A slide out of the leg's reach was shortened to nothing when the game's own leg was at its reach (the whole slide
+// went at once); it now shortens smoothly as the game's foot goes away from the hip
+TEST(feet_slide_out_of_reach_shortens_smoothly) {
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const int n = (int)par.size();
+    const std::vector<FTr> base = Bent();
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    const int ft = rig.foot[0], th = rig.thigh[0];
+    float dir[3] = {base[ft].px - base[th].px, base[ft].py - base[th].py, base[ft].pz - base[th].pz};
+    const float l = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    for (float& x : dir) x /= l;
+    BoardFeet f;
+    f.slide[0][0] = 6.f; f.slide[0][1] = 6.f;
+    float worst = 0.f, prev[3] = {0.f, 0.f, 0.f};
+    for (int i = 0; i <= 80; i++) {   // the game's foot pulled 0 -> 20 cm away from the hip (past the leg's reach)
+        std::vector<FTr> cs = base;
+        const float e = 0.25f * i;
+        for (int b = 0; b < n; b++) if (rig.footSide[b] == 0) { cs[b].px += dir[0] * e; cs[b].py += dir[1] * e; cs[b].pz += dir[2] * e; }
+        ApplyBoardFeet(cs.data(), n, rig, f);
+        const FTr& P = cs[ft];
+        if (i > 0) worst = std::fmax(worst, std::sqrt((P.px - prev[0]) * (P.px - prev[0]) + (P.py - prev[1]) * (P.py - prev[1]) + (P.pz - prev[2]) * (P.pz - prev[2])));
+        prev[0] = P.px; prev[1] = P.py; prev[2] = P.pz;
+    }
+    std::printf("game foot pulled past the reach (2.5 mm steps): the slid foot moves at most %.2f cm a step\n", worst);
+    CHECK(worst < 1.f);
+}
+
+// 2026-12-10 (owner: the foot jumped as soon as it was dragged): a drag of 3 cm moves the foot about 3 cm, never a leap, even
+// with the board leaned 40 deg against a level foot (Ollie_RGS_regular_2 at the pop: 28 cm of slide were asked)
+TEST(feet_drag_never_leaps) {
+    const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
+    auto read = [](const std::string& path, std::string& out) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        out.clear();
+        char buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, n);
+        std::fclose(f);
+        return true;
+    };
+    std::string skel, text, fig, err;
+    if (!read(dir + "_skeleton.json", skel) || !read(dir + "Ollie_RGS_regular_2.sanim", text)) return;
+    for (int side = 0; side < 2; side++)
+    for (float t : {0.05f, 0.2f, 0.45f})
+    for (int ax = 0; ax < 3; ax++)
+    for (float step : {-3.f, 3.f}) {
+        EditorDoc d;
+        d.lockKnee = false;
+        if (!d.LoadSkeleton(skel, err) || !d.OpenClip(text, "o", err)) return;
+        const FigureVariant v = VariantOfClip(d.clip());
+        if (!read(dir + "_figures/" + FigureKey(v) + ".json", fig) || !d.LoadFigure(fig, v, err) || !d.OpenClip(text, "o", err)) return;
+        const int ft = FIdx(side == 0 ? "AMXX_L_Foot" : "AMXX_R_Foot");
+        std::vector<FTr> a, b;
+        d.ComponentPose(t, a, false);
+        float target[3] = {a[ft].px, a[ft].py, a[ft].pz};
+        target[ax] += step;
+        const bool ok = ax == 2 ? d.BoardFootRiseTo(side, target, t) : d.BoardFootTo(side, target, t);
+        d.ComponentPose(t, b, false);
+        const float dx = b[ft].px - a[ft].px, dy = b[ft].py - a[ft].py, dz = b[ft].pz - a[ft].pz;
+        std::printf("drag side%d t%.2f axis%c %+.0f ok%d: foot moved (%.1f %.1f %.1f)\n", side, t, "XYZ"[ax], step, (int)ok, dx, dy, dz);
+        CHECK(std::sqrt(dx * dx + dy * dy + dz * dz) < 7.f);   // a leaned deck lifts the foot a little as it slides (was up to 19 cm)
+    }
+}
+
+// 2026-12-10 (owner: HeelFlip_RGS_regular_2, the left foot jerked and its toes bent in mid-air). During the flip the deck
+// rule keeps the last upright turn while the board spins, and the game sole was 21 cm UNDER that deck: it counted as
+// seated. A foot is now seated only on a deck it can be on (the sole at most 5 cm under it, free from 8; the board within
+// 25 deg of the deck, free from 35). The installed manuals and grinds sink 4.2 cm at most and their board never leaves
+// the deck: unchanged.
+TEST(feet_never_seated_on_a_deck_they_are_not_on) {
+    CHECK(SeatTarget(0.f) == 1.f && SeatTarget(-4.24f) == 1.f && SeatTarget(-5.f) == 1.f);   // a manual's sunk sole
+    CHECK(SeatTarget(-6.5f) > 0.f && SeatTarget(-6.5f) < 1.f);                               // smooth between
+    CHECK(SeatTarget(-8.f) == 0.f && SeatTarget(-21.f) == 0.f);                               // under the deck: free
+    CHECK(SeatTarget(3.5f) == SeatWeight(3.5f) && SeatTarget(6.f) == 0.f);                   // over it: as before
+    const Quat up = QIdent;
+    CHECK(DeckTrust(up, QFromRotatorDeg(0, 0, 20)) == 1.f);
+    CHECK(DeckTrust(up, QFromRotatorDeg(0, 0, 30)) > 0.f && DeckTrust(up, QFromRotatorDeg(0, 0, 30)) < 1.f);
+    CHECK(DeckTrust(up, QFromRotatorDeg(0, 0, 40)) == 0.f && DeckTrust(up, QFromRotatorDeg(0, 0, 156)) == 0.f);
+    CHECK(SeatTarget(0.f, DeckTrust(up, QFromRotatorDeg(0, 0, 156))) == 0.f);                // a flipping board: free
+
+    // the owner's clip (skipped without it): in the air, the left toes stay the game's
+    const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
+    auto read = [](const std::string& path, std::string& out) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        out.clear();
+        char buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, n);
+        std::fclose(f);
+        return true;
+    };
+    std::string skel, text, fig, err;
+    if (!read(dir + "_skeleton.json", skel) || !read(dir + "HeelFlip_RGS_regular_2.sanim", text)) return;
+    EditorDoc d;
+    if (!d.LoadSkeleton(skel, err) || !d.OpenClip(text, "h", err)) return;
+    const FigureVariant v = VariantOfClip(d.clip());
+    if (!read(dir + "_figures/" + FigureKey(v) + ".json", fig) || !d.LoadFigure(fig, v, err) || !d.OpenClip(text, "h", err)) return;
+    EditorDoc g = d;
+    g.ResetFeet();
+    const auto& sk = d.skeleton();
+    const PelvisRig rig = BuildPelvisRig(sk.names, sk.parents.data(), (int)sk.names.size());
+    const int ft = rig.foot[0], toe = rig.toe[0];
+    float worst = 0.f;
+    std::vector<FTr> a, ga;
+    for (float t = 0.37f; t <= 0.535f; t += 1.f / 60.f) {
+        d.ComponentPose(t, a, false);
+        g.ComponentPose(t, ga, false);
+        const Quat ra = QMul(QInv(TrQ(a[ft])), TrQ(a[toe])), rg = QMul(QInv(TrQ(ga[ft])), TrQ(ga[toe]));
+        worst = std::fmax(worst, 2.f * std::acos(std::fmin(1.f, std::fabs(QDot(ra, rg)))) * 57.29578f);
+    }
+    std::printf("heelflip in the air: left toes at most %.1f deg from the game's (were 29-34)\n", worst);
+    CHECK(worst < 2.f);
+}
+
+// the same rule in the mod: a board that flips over under a seated foot frees it (over kSeatBlendS), the game's foot again
+TEST(feet_player_frees_a_foot_when_the_board_flips) {
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const auto pos = RefPositions();
+    const int n = (int)par.size();
+    const std::vector<FTr> game = Bent();
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    std::vector<bool> isLeg(n);
+    for (int i = 0; i < n; i++) isLeg[i] = IsLegBone(names[i]);
+    auto pl = std::make_unique<Player>();
+    pl->SetRig(par.data(), n, RefMirror());
+    pl->SetRefPositions(pos);
+    pl->SetLegBones(isLeg);
+    pl->SetPelvisRig(rig);
+    std::string err;
+    Clip c;
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"m","trigger":{"states":["Manual"]},"play":{"duration":1,"loop":true},"tracks":{},"boardFeet":{"left":{"slide":[0.5,0]}}})", "m", c, err));
+    c.blendIn = 0.01f;
+    ClipSet set;
+    set.clips.push_back(c);
+    set.generation = 1;
+    BoardPose deck;   // flat, the game's sole 1.5 cm over it: seated, the foot goes down onto it
+    const FTr& F = game[rig.foot[0]];
+    deck.p[0] = F.px; deck.p[1] = F.py; deck.p[2] = F.pz - 100.f;
+    deck.p[2] += SoleGapOverDeck(game.data(), rig, 0, deck) - 1.5f;
+    std::vector<FTr> cs;
+    float seatedDz = 0.f;
+    for (int f = 0; f < 60; f++) {
+        GameState g{true, false, false, false, 0.5f};
+        g.boardOk = true;
+        g.board = deck;
+        if (f >= 30) g.board.q = QFromRotatorDeg(0, 0, 156.f);   // from frame 30 the board is upside down (a flip)
+        cs = game;
+        pl->Apply(cs.data(), n, &set, g, 1.f / 60.f);
+        cs = game;
+        pl->PostApply(cs.data(), n);
+        if (f == 29) seatedDz = cs[rig.foot[0]].pz - F.pz;
+    }
+    const float freeDz = cs[rig.foot[0]].pz - F.pz;
+    std::printf("board flipped under a seated foot: foot %.2f cm under the game's seated, %.2f cm after the flip\n", -seatedDz, -freeDz);
+    CHECK(seatedDz < -1.f);                  // seated: down onto the deck
+    CHECK(std::fabs(freeDz) < 0.3f);         // free again: the game's height
+}
+
+// 2026-12-10 (owner: Ollie toes bent 50 deg, KickFlip legs stuttering): at the pop the board kicks up about 10 deg a
+// frame and the game's sole hovers 2-6 cm over it; seated, a slid foot swung with the board and the toes were laid on a
+// tilted deck. A trick clip never seats its feet before its landing marker (TrickSeatsAt), in the mod and in Studio.
+TEST(feet_trick_not_seated_before_its_landing) {
+    CHECK(!TrickSeatsAt(true, true, 0.5f, 0.2f) && TrickSeatsAt(true, true, 0.5f, 0.5f) && TrickSeatsAt(true, true, 0.5f, 0.7f));
+    CHECK(TrickSeatsAt(true, false, 0.5f, 0.2f));    // an older clip without markers: as before
+    CHECK(TrickSeatsAt(false, true, 0.5f, 0.2f));    // not a trick: as before
+    // the player: the game's sole 1.5 cm over a flat deck under the left foot; seated, the foot goes down onto it
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const auto pos = RefPositions();
+    const int n = (int)par.size();
+    const std::vector<FTr> game = Bent();
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    std::vector<bool> isLeg(n);
+    for (int i = 0; i < n; i++) isLeg[i] = IsLegBone(names[i]);
+    BoardPose deck;
+    const FTr& F = game[rig.foot[0]];
+    deck.p[0] = F.px; deck.p[1] = F.py; deck.p[2] = F.pz - 100.f;
+    deck.p[2] += SoleGapOverDeck(game.data(), rig, 0, deck) - 1.5f;
+    auto run = [&](bool markers) {
+        auto pl = std::make_unique<Player>();
+        pl->SetRig(par.data(), n, RefMirror());
+        pl->SetRefPositions(pos);
+        pl->SetLegBones(isLeg);
+        pl->SetPelvisRig(rig);
+        std::string err;
+        Clip c;
+        CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"t","trigger":{"states":["Trick"]},"play":{"duration":1,"loop":false},"tracks":{},"boardFeet":{"left":{"slide":[0.5,0]}}})", "t", c, err));
+        c.blendIn = 0.01f;
+        c.markers.ok = markers;
+        c.markers.air = 0.1f; c.markers.catchT = 0.3f; c.markers.land = 0.5f; c.markers.ground = 0.6f;
+        CHECK(BindClip(c, names, err));
+        ClipSet set;
+        set.clips.push_back(c);
+        set.generation = 1;
+        std::vector<FTr> cs;
+        for (int f = 0; f < 12; f++) {   // just after the pop: before the landing marker
+            GameState g{false, false, false, false, 0.5f};
+            g.kickflip = true; g.popSerial = 1; g.trickPhase = 1;
+            g.boardOk = true;
+            g.board = deck;
+            cs = game;
+            pl->Apply(cs.data(), n, &set, g, 1.f / 60.f);
+            cs = game;
+            pl->PostApply(cs.data(), n);
+        }
+        return cs[rig.foot[0]].pz - F.pz;
+    };
+    const float withMarkers = run(true), older = run(false);
+    std::printf("trick just after the pop, sole 1.5 cm over the deck: foot %.2f cm from the game's height (older clip without markers: %.2f)\n", withMarkers, older);
+    CHECK(std::fabs(withMarkers) < 0.3f);   // not seated: the game's foot (slid 0.5 cm along the deck)
+    CHECK(older < -1.f);                    // as before: seated
+}
+
+// 2026-12-10 (owner: Studio stuttered where the game was smooth). Studio replayed the seat weight on a 1/60 s grid that
+// started at t - 0.1 s, so the grid moved with t and the weight rose in steps of 1/6 between two frames (the feet jumped
+// 2-2.4 cm, Ollie_RGS_regular_2 and Treflip_RGS_regular_5 after the landing). The grid is now fixed to the clip's start.
+TEST(feet_studio_seat_weight_is_continuous) {
+    const std::vector<FTr> game = Bent();
+    const PelvisRig rg = BuildPelvisRig(RefNames(), RefParents().data(), 70);
+    BoardPose under;   // flat, under the left foot, its sole on it
+    const FTr& F = game[rg.foot[0]];
+    under.p[0] = F.px; under.p[1] = F.py; under.p[2] = F.pz - 100.f;
+    under.p[2] += SoleGapOverDeck(game.data(), rg, 0, under);
+    FigureRec r; r.figure = "Manual_RGS_regular"; r.bones = 70;
+    for (int i = 0; i < 31; i++) {
+        r.times.push_back(i / 30.f);
+        r.ratios.push_back(i / 30.f);
+        for (int b = 0; b < 70; b++) r.frames.push_back(b == FIdx("AMXX_L_Calf") || b == FIdx("AMXX_R_Calf") ? QFromRotatorDeg(0, 40, 0) : QIdent);
+        BoardPose bp = under;
+        if (i >= 15) bp.p[2] -= 300.f;   // the board drops away from the feet in one frame (0.5 s)
+        r.board.push_back(bp);
+    }
+    EditorDoc d;
+    std::string err;
+    FigureVariant v; v.state = ST_Manual;
+    CHECK(d.LoadSkeleton(Skel(), err) && d.LoadFigure(FigureToJson(r), v, err));
+    d.NewClip(v);
+    d.clip().hold = false;
+    d.clip().boardFeet.slide[0][0] = 0.5f;
+    float worstW = 0.f, prevW = -1.f, first = -1.f, last = -1.f;
+    for (int ms = 400; ms <= 700; ms++) {
+        const float t = ms / 1000.f;
+        BoardFeet f = d.FeetAt(t);
+        f.slide[0][0] = 0.5f;
+        float w[2];
+        d.SeatWeightsFor(t, f, w);
+        if (prevW >= 0.f && w[0] >= 0.f) worstW = std::fmax(worstW, std::fabs(w[0] - prevW));
+        if (ms == 400) first = w[0];
+        last = w[0];
+        prevW = w[0];
+    }
+    std::printf("Studio seat weight as the board drops away: %.2f -> %.2f, at most %.4f a millisecond (1/6 steps before)\n", first, last, worstW);
+    CHECK(first > 0.99f && last < 0.01f);   // seated, then free
+    CHECK(worstW < 0.0125f);                // 1 / kSeatBlendS a second (0.01 a ms), never a step
+}
+
+// 2026-12-10 (owner: a toe tip snapped 16 deg back and forth, HeelFlip_RGS_regular_4): rolled near 90 deg the sole stood
+// square to the shin and "toward the knee" chose its side at random, so the heel / toe lift went one way then the other.
+// The side is now the one of the game's own foot (SoleNormal while a foot is placed)
+TEST(feet_roll_near_90_degrees_is_continuous) {
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const int n = (int)par.size();
+    const auto pos = RefPositions();
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    const int ft = rig.foot[0];
+    float worst = 0.f, at = 0.f;
+    // the game's foot tipped 25 deg against its shin about each of its axes: the rolled sole stands square to the shin
+    // somewhere inside -90..90
+    for (int axis = 0; axis < 3; axis++) for (float tip : {-25.f, 25.f}) {
+    std::vector<Quat> lq(n, QIdent);
+    lq[FIdx("AMXX_L_Calf")] = QFromRotatorDeg(0, 40, 0);
+    lq[FIdx("AMXX_R_Calf")] = QFromRotatorDeg(0, 40, 0);
+    lq[ft] = axis == 0 ? QFromRotatorDeg(tip, 0, 0) : axis == 1 ? QFromRotatorDeg(0, tip, 0) : QFromRotatorDeg(0, 0, tip);
+    std::unique_ptr<bool[]> dd(new bool[n]);
+    for (int i = 0; i < n; i++) dd[i] = true;
+    std::vector<FTr> game(n, FTr{0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 0});
+    ToComponent(game.data(), par.data(), n, lq.data(), (const float (*)[3])pos.data(), dd.get());
+    const float kneeOut = 0.f;
+    {
+    Quat prev = QIdent;
+    for (int i = 0; i <= 720; i++) {
+        const float roll = -90.f + i * 0.25f;
+        BoardFeet f;
+        f.roll[0] = roll;
+        f.lift[0] = 8.f;
+        f.knee[0] = kneeOut;   // the shin leaned sideways: square to the rolled sole before 90 deg
+        f.autoSeat = true;     // in the air (free): the path a trick's foot takes before its landing
+        f.seatW[0] = f.seatW[1] = 0.f;
+        BoardPose away;
+        away.p[2] = -300.f;
+        std::vector<FTr> cs = game;
+        CHECK(ApplyBoardFeet(cs.data(), n, rig, f, &away));
+        const Quat q = TrQ(cs[ft]);
+        if (i > 0) {
+            const float d = 2.f * std::acos(std::fmin(1.f, std::fabs(QDot(q, prev)))) * 57.29578f;
+            if (d > worst) { worst = d; at = roll; }
+        }
+        prev = q;
+    }
+    }
+    }
+    std::printf("foot rolled -90..90 deg with a lift of 8: at most %.2f deg per 0.25 deg of roll (at %.2f)\n", worst, at);
+    CHECK(worst < 1.f);   // the lift flipped 16 deg before
+}
+
+// 2026-12-10 (owner: the trick -> landing transition was not fluid). Studio now starts a linked landing with the trick's
+// foot moves at its end (EditorDoc::LinkStartToTrick); in game the trick layer fades out while the landing fades in: the
+// foot must go on from where the trick left it, with no dip nor overshoot through the cross-fade
+TEST(feet_trick_to_its_landing_in_the_player) {
+    const auto par = RefParents();
+    const auto names = RefNames();
+    const auto pos = RefPositions();
+    const int n = (int)par.size();
+    const std::vector<FTr> game = Bent();
+    const PelvisRig rig = BuildPelvisRig(names, par.data(), n);
+    std::vector<bool> isLeg(n);
+    for (int i = 0; i < n; i++) isLeg[i] = IsLegBone(names[i]);
+    auto pl = std::make_unique<Player>();
+    pl->SetRig(par.data(), n, RefMirror());
+    pl->SetRefPositions(pos);
+    pl->SetLegBones(isLeg);
+    pl->SetPelvisRig(rig);
+    std::string err;
+    Clip trick, land;
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"t","link":"L1","trigger":{"states":["Trick"],"trick":"Ollie"},"play":{"duration":0.6,"loop":false,"legsAfterCatch":true,"markers":{"air":0.1,"catch":0.3,"land":0.5,"ground":0.6}},"tracks":{},"boardFeet":{"left":{"slide":[10,0]}}})", "t", trick, err));
+    CHECK(trick.markers.ok);
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"l","link":"L1","trigger":{"states":["Landing"],"trick":"Ollie"},"play":{"duration":1,"loop":false},"tracks":{},"boardFeet":{"left":{"keys":[{"t":0,"slide":[10,0]},{"t":1,"slide":[0,0]}]}}})", "l", land, err));
+    CHECK(BindClip(trick, names, err) && BindClip(land, names, err));
+    ClipSet set;
+    set.clips.push_back(trick);
+    set.clips.push_back(land);
+    set.generation = 1;
+    const int ft = rig.foot[0];
+    auto off = [&](const std::vector<FTr>& cs) { return Dist(cs[ft], game[ft]); };
+    std::vector<float> o;
+    for (int f = 0; f < 90; f++) {
+        GameState g{false, false, false, false, 0.5f};
+        if (f < 30) { g.kickflip = true; g.popSerial = 1; g.trickPhase = f < 6 ? 0 : f < 18 ? 1 : f < 24 ? 3 : 4; g.trickHash = TrickHash("Ollie"); }   // pop, air, catch, IsLanding
+        else { g.landing = true; g.popSerial = 1; g.landTrickHash = TrickHash("Ollie"); g.landStance = STANCE_Normal; g.groundStance = STANCE_Normal; }
+        std::vector<FTr> cs = game;
+        pl->Apply(cs.data(), n, &set, g, 1.f / 60.f);
+        cs = game;
+        pl->PostApply(cs.data(), n);
+        o.push_back(off(cs));
+    }
+    float worstStep = 0.f, atF = 0.f, worstRise = 0.f;
+    for (int f = 25; f < 90; f++) {
+        const float st = std::fabs(o[f] - o[f - 1]);
+        if (st > worstStep) { worstStep = st; atF = (float)f; }
+        if (f > 30) worstRise = std::fmax(worstRise, o[f] - o[f - 1]);   // the landing only takes the slide down
+    }
+    std::printf("trick -> its landing, foot slid 10 cm: %.2f cm at the trick's end, %.2f / %.2f / %.2f cm 5 / 15 / 30 frames into the landing; biggest step %.2f cm (frame %.0f), biggest rise %.2f\n",
+                o[29], o[35], o[45], o[60], worstStep, atF, worstRise);
+    CHECK(o[29] > 9.f);
+    CHECK(worstStep < 0.6f);      // no jump through the cross-fade (the landing takes 10 cm down over 1 s: 0.17 a frame)
+    CHECK(worstRise < 0.05f);     // nor an overshoot
+}
+
+// 2026-12-10: landings follow the game's feet too; the owner's older landings with leg keys convert (their figure is the
+// trick's ground tail, as Studio builds it), and Undo gives the file back as it was (skipped without them)
+TEST(feet_convert_the_installed_landings_with_leg_keys) {
+    const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
+    auto read = [](const std::string& path, std::string& out) {
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) return false;
+        out.clear();
+        char buf[65536];
+        for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) out.append(buf, n);
+        std::fclose(f);
+        return true;
+    };
+    std::string skel, err;
+    if (!read(dir + "_skeleton.json", skel)) return;
+    for (const char* name : {"Landing-LaserFlip_RGS_regular.sanim", "Landing-Treflip_RGS_regular.sanim"}) {
+        std::string text, fig;
+        EditorDoc d;
+        if (!read(dir + name, text) || !d.LoadSkeleton(skel, err) || !d.OpenClip(text, name, err)) { std::printf("conv %s: cannot open\n", name); continue; }
+        FigureVariant lv = VariantOfClip(d.clip());
+        if (lv.trick.empty()) lv.trick = d.clip().trick;
+        FigureVariant tv = lv; tv.state = ST_Trick;
+        FigureRec tr, tail;
+        if (!read(dir + "_figures/" + FigureKey(tv) + ".json", fig) || !ParseFigure(fig, tr, err)) { std::printf("conv %s: no trick figure %s\n", name, FigureKey(tv).c_str()); continue; }
+        d.FaceBoardForward(tr);
+        if (!GroundTailFigure(tr, tail)) { std::printf("conv %s: no ground tail\n", name); continue; }
+        tail.figure = FigureKey(lv);
+        if (!d.LoadFigure(FigureToJson(tail), lv, err) || !d.OpenClip(text, name, err)) { std::printf("conv %s: load failed %s\n", name, err.c_str()); continue; }
+        const std::string before = d.SaveText(err);
+        const bool old = d.OldLegKeys();
+        if (!old) continue;   // converted since
+        float worst = -1.f, turned = -1.f;
+        const bool ok = old && d.ConvertLegKeys(0.f, &worst, &turned);
+        const bool gone = !d.OldLegKeys();
+        const bool undone = d.Undo() && d.SaveText(err) == before;
+        std::printf("convert %s: old leg keys %d, converted %d (worst ankle miss %.2f cm, foot turned %.1f deg), leg keys gone %d, undo restores the file %d\n", name, (int)old, (int)ok, worst, turned, (int)gone, (int)undone);
+        CHECK(ok && gone && undone);
+    }
 }

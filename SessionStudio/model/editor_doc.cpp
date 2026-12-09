@@ -175,8 +175,10 @@ void EditorDoc::ApplyFigureDefaults(Clip& c, const FigureVariant& v) const {
     c.mode = Mode::Additive;   // P6: edits are added on top of the game's animation by default
     // base poses: a held pose by default (a 3 s loop never stays in phase with the game's own walk / push cycle)
     c.hold = false;   // user 2026-11-25: a held pose has no life; animated loops by default, hold is an option
-    // 2026-11-27: late flips raise the catch almost at once, so their clips keep the legs after it by default
-    c.legsAfterCatch = v.state == ST_Trick && IsLateFlip(v.trick);
+    // 2026-11-27: late flips raise the catch almost at once, so their clips keep the legs after it by default.
+    // 2026-12-10 (owner): every new trick clip keeps them (its foot moves follow the game's feet to the end). Older
+    // clips keep what they have (field absent = off)
+    c.legsAfterCatch = v.state == ST_Trick;
     // 2026-12-07 (owner, after the InwardHeel measures): the game copies about half of our leg edits (not the arms'),
     // so new clips counter it by default. Older clips keep what they have (field absent = off).
     // Review 2026-12-07: measured on a trick in the air only; the owner then chose it on for every new clip again (a
@@ -451,11 +453,80 @@ void EditorDoc::ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool r
         float rot[3];
         PelvisRot(t, rot);
         ApplyPelvisRotation(out.data(), n, rig_, rot);
+        if (noFeet_) return;   // 2026-12-09: the game's sole, for the seat weights
         BoardPose deck;   // v0.32 (same code as the player): the recorded deck, as the game's in game
-        const BoardFeet f = feetOverride_ ? *feetOverride_ : FeetAt(t);
-        const bool hasDeck = f.snap && DeckFor(t, deck);   // "Feet snap the board" off: no deck
+        BoardFeet f = feetOverride_ ? *feetOverride_ : FeetAt(t);
+        // "Feet snap the board" off: no deck; 2026-12-09: the automatic seating always has it (as the player)
+        const bool hasDeck = (f.snap || f.autoSeat) && DeckFor(t, deck);
+        if (f.autoSeat && IsTrickClip()) {   // 2026-12-09: a trick's foot moves end with its legs at the catch (as the player)
+            const float w = LegWeightAt(t);
+            for (int s = 0; s < 2; s++) {
+                f.knee[s] *= w; f.turn[s] *= w; f.lift[s] *= w; f.roll[s] *= w; f.rise[s] *= w;
+                f.slide[s][0] *= w; f.slide[s][1] *= w;
+                if (w <= 0.f) f.placed[s] = false;
+            }
+        }
+        if (f.autoSeat && hasDeck) SeatWeightsAt(t, f, f.seatW);
         ApplyBoardFeet(out.data(), n, rig_, f, hasDeck ? &deck : nullptr);   // 2026-12-05: the same rule as the game
     }
+}
+
+// 2026-12-09 (owner: Ollie, the pop took the game's sole off the deck in one frame and the foot jumped): as the player
+// (PostApply), each foot's seat weight goes toward its gap's at most 1 / kSeatBlendS a second. Played over the last
+// kSeatBlendS at 60 frames a second, from the gap's weight there (enough to reach any value, as the player can)
+void EditorDoc::SeatWeightsAt(float t, const BoardFeet& f, float w[2]) const {
+    w[0] = w[1] = -1.f;
+    if (!rig_.Ok()) return;
+    if (feetOverride_ && seatCache_.ok && std::fabs(seatCache_.t - t) < 1e-6f) { w[0] = seatCache_.w[0]; w[1] = seatCache_.w[1]; return; }
+    const bool side[2] = {f.Side(0), f.Side(1)};
+    if (!side[0] && !side[1]) return;
+    constexpr float kStep = 1.f / 60.f;
+    float tc = std::max(0.f, t - kSeatBlendS);
+    std::vector<FTr> g;
+    const bool before = noFeet_;
+    noFeet_ = true;
+    auto targets = [&](float at, float tg[2]) {   // one pose for both feet
+        tg[0] = tg[1] = -1.f;
+        BoardPose deck;
+        if (!DeckFor(at, deck)) return;
+        ComponentPose(at, g, false);
+        BoardPose real;   // 2026-12-10: the recorded (visible) board, as the player's (DeckTrust)
+        float trust = BoardAt(at, real) ? DeckTrust(deck.q, real.q) : 1.f;
+        if (!TrickSeatsAt(IsTrickClip(), clip_.markers.ok, clip_.markers.land, at)) trust = 0.f;   // 2026-12-10, as the player
+        for (int s = 0; s < 2; s++) if (side[s]) tg[s] = SeatTarget(SoleGapOverDeck(g.data(), rig_, s, deck), trust);
+    };
+    // 2026-12-10 (owner: Studio stuttered where the game was smooth): the replay started at t - kSeatBlendS, so its 1/60 s
+    // grid moved with t and the weight went up in steps of 1/6 between frames (a foot jumped 2-2.4 cm). The grid is now
+    // fixed to the clip's start (as the player's frames are fixed in time) and t is read between its two nearest points
+    const int k1 = (int)std::floor(t / kStep + 1e-4f);
+    const float tA = k1 * kStep, tB = tA + kStep;
+    tc = std::max(0.f, (k1 - (int)std::ceil(kSeatBlendS / kStep)) * kStep);
+    float cur[2], atA[2] = {-1.f, -1.f};
+    targets(tc, cur);
+    if (tc <= 1e-6f && StartLinked())   // a linked landing goes on from the weights its trick ended with (as the player)
+        for (int s = 0; s < 2; s++) if (linkSeatW_[s] >= 0.f && cur[s] >= 0.f) cur[s] = linkSeatW_[s];
+    auto stepTo = [&](float tn) {
+        float tgs[2];
+        targets(tn, tgs);
+        for (int s = 0; s < 2; s++) {
+            if (!side[s]) continue;
+            const float tg = tgs[s];
+            if (tg < 0.f || cur[s] < 0.f) { cur[s] = tg; continue; }
+            const float step = (tn - tc) / kSeatBlendS;
+            cur[s] = cur[s] < tg ? std::min(tg, cur[s] + step) : std::max(tg, cur[s] - step);
+        }
+        tc = tn;
+    };
+    for (int k = (int)std::lround(tc / kStep) + 1; k <= k1 + 1; k++) {
+        if (k == k1 + 1) { atA[0] = cur[0]; atA[1] = cur[1]; }   // tc is tA here
+        stepTo(k * kStep);
+    }
+    if (tc < tB - 1e-6f) { atA[0] = cur[0]; atA[1] = cur[1]; stepTo(tB); }   // t in the first step of the clip
+    const float u = std::clamp((t - tA) / kStep, 0.f, 1.f);
+    for (int s = 0; s < 2; s++) cur[s] = (atA[s] < 0.f || cur[s] < 0.f) ? cur[s] : atA[s] + (cur[s] - atA[s]) * u;
+    noFeet_ = before;
+    w[0] = cur[0]; w[1] = cur[1];
+    seatCache_.ok = true; seatCache_.t = t; seatCache_.w[0] = w[0]; seatCache_.w[1] = w[1];
 }
 
 // ------------------------------------------------------------------ editing

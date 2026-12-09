@@ -120,9 +120,15 @@ TEST(seam_keeps_the_rest_of_the_landing) {
 
 TEST(seam_uses_what_is_seen_at_the_end_of_the_trick) {
     EditorDoc trick, land; Setup(trick, land);
+    trick.clip().legsAfterCatch = false;   // an older clip (2026-12-10: new trick clips keep their legs after the catch)
     const int thigh = Bone(trick, "AMXX_R_Thigh");
-    CHECK(thigh >= 0 && trick.IsEditable(thigh));
-    Pose(trick, thigh, 10 * kF, 30.f);             // before the catch: the game takes the legs back after it
+    CHECK(thigh >= 0 && !trick.IsEditable(thigh));   // 2026-12-09: a trick's feet follow the game; an older clip's leg keys:
+    Track legs;                                    // written as the older file holds them (Studio keys no legs any more)
+    legs.bone = "AMXX_R_Thigh";
+    legs.index = thigh;
+    legs.keys.push_back(Key{0.f, QIdent, true});   // additive: the game's pose
+    legs.keys.push_back(Key{10 * kF, QFromRotatorDeg(0.f, 30.f, 0.f), true});   // before the catch: the game takes the legs back after it
+    trick.clip().tracks.push_back(legs);
     land.LinkStartToTrick(trick);
     CHECK(Deg(land.Edited(thigh, 0.f), land.OriginForClip(thigh, 0.f)) < 0.1f);
     CHECK(SeamGap(trick, land, thigh) < 0.1f);
@@ -159,4 +165,26 @@ TEST(clipboard_crosses_from_one_part_to_the_other) {
     CHECK(land.TrackOf(arm) != nullptr);
     land.TakeClipboard(trick);                     // an empty clipboard takes nothing away
     CHECK(land.CanPaste());
+}
+
+// 2026-12-10 (honest preview): the game's own landing (locked) after a trick that ends posed: in game the trick's layer
+// fades out over its blend-out, Studio shows the same (it showed the game's pose at once: a jump the game does not have)
+TEST(seam_locked_landing_shows_the_trick_fading_out) {
+    EditorDoc trick, land; Setup(trick, land);
+    const int arm = Bone(trick, "AMXX_R_UpperArm");
+    Pose(trick, arm, trick.clip().duration, 40.f);
+    std::vector<FTr> end, l0, lMid, lAfter, game0, gameAfter;
+    trick.ComponentPose(trick.clip().duration, end, false);
+    land.LockedLandingPose(0.f, trick, l0);
+    land.OriginPose(0.f, game0);
+    const float out = trick.clip().blendOut;
+    land.LockedLandingPose(out * 0.5f, trick, lMid);
+    land.LockedLandingPose(out + 0.01f, trick, lAfter);
+    land.OriginPose(out + 0.01f, gameAfter);
+    auto ang = [&](const std::vector<FTr>& a, const std::vector<FTr>& b) { return Deg(TrQ(a[arm]), TrQ(b[arm])); };
+    std::printf("locked landing after a posed trick end: %.2f deg from the trick's end at 0, %.1f deg from the game's half-way, %.2f deg after %.2f s\n",
+                ang(l0, end), ang(lMid, game0), ang(lAfter, gameAfter), out);
+    CHECK(ang(l0, end) < 0.5f);          // goes on from the trick's end
+    CHECK(ang(lAfter, gameAfter) < 0.01f);   // then the game's landing alone
+    CHECK(ang(lMid, game0) > 5.f);       // fading in between
 }

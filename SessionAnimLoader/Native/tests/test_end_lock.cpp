@@ -123,10 +123,10 @@ TEST(endlock_commit_keeps_ends_at_game_pose) {
 TEST(endlock_trick_end_leaves_the_legs) {
     EditorDoc d; Trick(d);
     const int thigh = B(d, "AMXX_L_Thigh");
-    CHECK(thigh >= 0 && d.IsEditable(thigh));
-    Pose(d, thigh, 0.2f, 20.f);                                // before the catch
-    CHECK(AtGame(d, thigh, 0.f));                              // start: locked like the rest
-    CHECK(!KeyAt(d, thigh, d.clip().duration));                // end: legs are the game's from the catch on
+    // 2026-12-09: a trick's feet follow the game: its legs are not keyed at all (no key at either end)
+    CHECK(thigh >= 0 && !d.IsEditable(thigh));
+    Pose(d, B(d, "AMXX_R_UpperArm"), 0.2f, 20.f);
+    CHECK(!KeyAt(d, thigh, 0.f) && !KeyAt(d, thigh, d.clip().duration));
 }
 
 TEST(endlock_other_writers) {

@@ -92,7 +92,10 @@ inline bool DefaultFeetSnap(uint32_t states) { return (states & (ST_Trick | ST_L
 // 2026-12-08 (owner: "never stop the game from holding the feet on the board"): in these kinds (on the board, not a trick
 // or a landing) a foot is only ever moved FROM the game's own foot (boardFeet), never posed by leg keys, so it keeps
 // following the board's physics. "Feet snap the board" then only says whether the sole is also seated on the deck.
-inline bool FeetFollowGame(uint32_t states) { return FeetOnBoardKind(states) && (states & (ST_Trick | ST_Landing)) == 0; }
+// 2026-12-09 (owner): tricks too (their moves end with the legs at the catch, unless play.legsAfterCatch).
+// 2026-12-10 (owner: "the landing still uses the old leg keys"): landings too, so every kind on the board; a trick's foot
+// moves go on into its landing at the seam (EditorDoc::LinkStartToTrick). Older landing clips with leg keys play as before
+inline bool FeetFollowGame(uint32_t states) { return FeetOnBoardKind(states); }
 inline bool HasFeetKeys(const Clip& c) { return !c.feetA[0].empty() || !c.feetA[1].empty(); }
 inline bool HasBoardFeet(const Clip& c) { return c.boardFeet.Any() || HasFeetKeys(c); }
 // the knee and foot settings at t (snap as the clip's); nothing allocated
