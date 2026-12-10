@@ -816,8 +816,9 @@ static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFe
             const float u = Dot3(d, bu0);
             for (int c = 0; c < 3; c++) back[c] += d[c] - u * bu0[c];
         };
-        auto place = [&](float k, float Fn[3]) {
+        auto place = [&](float k, float Fn[3], float kr = 1.f) {   // kr: share of the rise (2026-12-10)
             kUsed = k;
+            const float rz = rise * kr;
             shoe = false;
             back[0] = back[1] = back[2] = 0.f;
             for (int i = 0; i < n; i++) if (r.footSide[i] == s) cs[i] = keep[i];
@@ -833,9 +834,9 @@ static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFe
                 cs[i].px = Fn[0] + p[0]; cs[i].py = Fn[1] + p[1]; cs[i].pz = Fn[2] + p[2];
                 SetQ(cs[i], QNorm(QMul(qt, TrQ(cs[i]))));
             }
-            if (rise != 0.f && !board) {   // the whole shoe, its tilt kept
-                for (int c = 0; c < 3; c++) Fn[c] += riseDir[c] * rise;
-                for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px += riseDir[0] * rise; cs[i].py += riseDir[1] * rise; cs[i].pz += riseDir[2] * rise; }
+            if (rz != 0.f && !board) {   // the whole shoe, its tilt kept
+                for (int c = 0; c < 3; c++) Fn[c] += riseDir[c] * rz;
+                for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px += riseDir[0] * rz; cs[i].py += riseDir[1] * rz; cs[i].pz += riseDir[2] * rz; }
             }
             if (board && r.toe[s] >= 0) {   // the middle of the sole stays on the deck (2026-12-05, review: SoleMid, the
                 float m[3], mL[3];          // point the snap's roll uses, no longer the ankle -> ball line flat on the deck)
@@ -890,9 +891,9 @@ static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFe
                     for (int c = 0; c < 3; c++) Fn[c] += bu[c] * d;
                 }
             }
-            if (rise != 0.f && board) {   // seated, then the whole shoe raised as it is (the automatic seating)
-                for (int c = 0; c < 3; c++) Fn[c] += riseDir[c] * rise;
-                for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px += riseDir[0] * rise; cs[i].py += riseDir[1] * rise; cs[i].pz += riseDir[2] * rise; }
+            if (rz != 0.f && board) {   // seated, then the whole shoe raised as it is (the automatic seating)
+                for (int c = 0; c < 3; c++) Fn[c] += riseDir[c] * rz;
+                for (int i = 0; i < n; i++) if (r.footSide[i] == s) { cs[i].px += riseDir[0] * rz; cs[i].py += riseDir[1] * rz; cs[i].pz += riseDir[2] * rz; }
             }
             if (slideOff) {   // only what was taken along the slide itself (a seated foot is still held on the deck as before)
                 const float lv = Len3(slideV);
@@ -918,20 +919,36 @@ static bool ApplyBoardFeetImpl(FTr* cs, int n, const PelvisRig& r, const BoardFe
         auto reachable = [&](const float p[3]) { return dist(p) <= reach; };
         float Fn[3];
         place(1.f, Fn);
+        float kr = 1.f;   // the share of the rise used
+        if (!reachable(Fn) && rise != 0.f) {
+            // 2026-12-10 (owner: "the rise as low as the skeleton allows"): a rise the leg cannot reach is shortened first
+            // (the foot stops with the leg straight), never further from the hip than the foot without it
+            float F0r[3];
+            place(1.f, F0r, 0.f);
+            const float reachR = std::max(reach, dist(F0r));
+            float lo = 0.f, hi = 1.f;
+            for (int it = 0; it < 12; it++) {
+                const float mid = 0.5f * (lo + hi);
+                place(1.f, Fn, mid);
+                (dist(Fn) <= reachR ? lo : hi) = mid;
+            }
+            kr = lo;
+            place(1.f, Fn, kr);
+        }
         if (!reachable(Fn) && (std::fabs(sl0) >= 1e-3f || std::fabs(sl1) >= 1e-3f)) {
             // 2026-12-09 (owner: Ollie_RGS_regular_2, the foot jumped at the pop): the game's own leg was stretched to its
             // reach, so even no slide was out of it and the whole slide went at once (8 cm in 1 ms). The slide may go as far
             // as the foot without it is (never further from the hip than that): it shortens smoothly
             float F0n[3];
-            place(0.f, F0n);
+            place(0.f, F0n, kr);
             reach = std::max(reach, dist(F0n));
             float lo = 0.f, hi = 1.f;
             for (int it = 0; it < 12; it++) {
                 const float mid = 0.5f * (lo + hi);
-                place(mid, Fn);
+                place(mid, Fn, kr);
                 (reachable(Fn) ? lo : hi) = mid;
             }
-            place(lo, Fn);
+            place(lo, Fn, kr);
         }
         SolveLeg(cs, n, r, s, F0, Fn);
         // 2026-12-10 (owner, Manual_RGS_regular_6, heel up: "once the tip passes the middle the foot goes through the

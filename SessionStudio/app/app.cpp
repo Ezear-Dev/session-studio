@@ -26,6 +26,7 @@ App::App(std::wstring exeDir) : exeDir_(std::move(exeDir)) {
         cardOpen_ = st.Get("ui.card") != "0";         // redesign step 4: the inspector card, shown unless closed
         showFloor_ = st.Get("ui.floor") == "1";       // redesign step 3: the floor, OFF by default (tricks dip below it)
         showRealBoard_ = st.Get("ui.realboard") != "0";   // 2026-11-27: its own setting, on by default
+        showCollider_ = st.Get("ui.collider") == "1";     // 2026-12-10: off by default
         showBoard_ = st.Get("ui.board") == "1";        // 2026-11-26 (mannequin stage 2): the board, OFF by default (approximate, see board_mesh.h)
         browseCat_ = st.Get("browse.view");   // redesign step 6
         if (browseCat_ == "Seen in game") browseCat_.clear();   // 2026-11-27: removed collection (Browse and the drawer)

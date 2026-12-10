@@ -243,6 +243,7 @@ private:
     bool camFramed_ = false;           // the first view frames the skater
     bool ghost_ = true, worldMode_ = false, showBoard_ = false   /* approximate board, for recordings without the real one: ui.board, off by default */, showVolumes_ = true;
     bool showRealBoard_ = true;           // 2026-11-27: the game's board as recorded with the move (ui.realboard)
+    bool showCollider_ = false;           // 2026-12-10: the solid the foot handles bump into, drawn as lines (ui.collider)
     // 2026-11-26 (mannequin): "View: Body / Skeleton" (ui.view); the body rig is calibrated once per skeleton
     bool bodyView_ = true;
     std::unique_ptr<StageRenderer> stage_;

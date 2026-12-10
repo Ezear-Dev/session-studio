@@ -91,9 +91,10 @@ inline float RollEdgeWeight(float rollDeg) {
 // the lowest of the sole's four edge points (ball and heel, each side) over the deck surface's tangent plane under the
 // sole's middle (cm); only the points over the deck's outline count (0 when none is)
 float SoleEdgeOverDeck(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b);
-// 2026-12-10 (owner, KickFlip_7: the right foot stopped at -10 with room left under it during the flip): -10 -> -25.
+// 2026-12-10 (owner, KickFlip_7: the right foot stopped at -10 with room left under it during the flip): -10 -> -25,
+// then (owner: "as low as the skeleton allows") -80: a rise the leg cannot reach is shortened (ApplyBoardFeetImpl).
 // Over the deck a lowered foot still stops on its surface. Older mods refuse a clip with a rise under -10.
-constexpr float kFootRiseMin = -25.f, kFootRiseMax = 40.f;   // cm, BoardFeet::rise
+constexpr float kFootRiseMin = -80.f, kFootRiseMax = 40.f;   // cm, BoardFeet::rise
 // 2026-12-08 (owner: with the snap off the foot could no longer be turned on its length): the roll of a foot NOT seated on
 // the deck (no deck: "Feet snap the board" off) may go this far; a seated sole keeps kFootRollMax
 constexpr float kFootRollFreeMax = 90.f;

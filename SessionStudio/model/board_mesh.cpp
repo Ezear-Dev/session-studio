@@ -277,3 +277,88 @@ bool PlaceBoardModel(const BoardModel& m, const BoardPose& board, int triBone, M
     const FTr deck{q.x, q.y, q.z, q.w, board.p[0], board.p[1], board.p[2], 0, 1, 1, 1, 0};
     return PlaceBoardModel(m, deck, false, triBone, out);
 }
+
+// ---- the board as a solid for the Studio's foot handles, see board_mesh.h
+int BoardSolidPoints(const FTr* cs, const PelvisRig& r, int s, float out[kBoardSolidPoints][3], float radius[kBoardSolidPoints]) {
+    if (!cs || s < 0 || s > 1 || r.foot[s] < 0 || r.toe[s] < 0 || r.calf[s] < 0) return 0;
+    const FTr &F = cs[r.foot[s]], &T = cs[r.toe[s]], &K = cs[r.calf[s]];
+    const V A{F.px, F.py, F.pz}, B{T.px, T.py, T.pz};
+    // the sole's normal: the foot's X, turned toward the knee (as the seating measures it)
+    V sN = Rot(TrQ(F), V{1, 0, 0});
+    if (Dot(sN, V{K.px - F.px, K.py - F.py, K.pz - F.pz}) < 0.f) sN = sN * -1.f;
+    const V H = A - sN * Dot(A - B, sN);   // under the ankle, at the toe bone's level
+    V fw, lat;
+    if (!Unit(B - H, fw) || !Unit(Cross(sN, fw), lat)) return 0;
+    constexpr float kTipAhead = 9.4f;   // the shoe goes this far past the toe bone (pelvis.cpp kShoeTipAhead, body.glb)
+    const V pts[9] = {H, B, B + fw * kTipAhead, B + lat * kShoeHalfWidth, B - lat * kShoeHalfWidth,
+                      H + lat * kShoeHeelHalfWidth, H - lat * kShoeHeelHalfWidth, A, (A + B) * 0.5f};
+    // 2026-12-10 (owner's screenshot: the shoe went round the deck's side and the shin crossed it): the shin too, 5 points
+    // from above the ankle to below the knee, each a ball of kShinRadius (the board grown by it)
+    int np = 0;
+    auto put = [&](V p, float rr) { out[np][0] = p.x; out[np][1] = p.y; out[np][2] = p.z; radius[np++] = rr; };
+    for (const V& p : pts) put(p, 0.f);
+    const V Kn{K.px, K.py, K.pz};
+    for (int j = 1; j <= 5; j++) put(A + (Kn - A) * (j / 6.f), kShinRadius);
+    return np;
+}
+
+float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b) {
+    float all[kBoardSolidPoints][3], rad[kBoardSolidPoints];
+    const int np = BoardSolidPoints(cs, r, s, all, rad);
+    const Quat qi = QInv(QNorm(b.q));
+    float deepest = 0.f;
+    for (int i = 0; i < np; i++) {
+        const float R = rad[i];
+        const V l = Rot(qi, V{all[i][0] - b.p[0], all[i][1] - b.p[1], all[i][2] - b.p[2]});   // in the Flipper's frame
+        // the deck: inside its outline (rounded ends) and between its bottom and the seat surface, both kicked
+        const float end = l.x < 0.f ? -kDeckTailEnd : kDeckNoseEnd, ax = std::fabs(l.x), ay = std::fabs(l.y);
+        const float flat = end - kDeckSolidHalfWidth;
+        float edge;   // how far inside the outline
+        if (ax <= flat) edge = kDeckSolidHalfWidth - ay;
+        else edge = kDeckSolidHalfWidth - std::sqrt((ax - flat) * (ax - flat) + ay * ay);
+        const float k = DeckKick(l.x), top = kDeckTopOverFlipper + k, bottom = kDeckBottomOverFlipper + k;
+        if (edge + R > 0.f && l.z < top + R && l.z > bottom - R) deepest = std::max(deepest, std::min(edge + R, std::min(top + R - l.z, l.z - bottom + R)));
+        // the trucks and wheels
+        if (ax >= kTruckZoneIn - R && ax <= kTruckZoneOut + R && ay <= kDeckSolidHalfWidth + R && l.z < kDeckBottomOverFlipper + R && l.z > kWheelBottom - R) {
+            const float d = std::min(std::min(ax - kTruckZoneIn + R, kTruckZoneOut + R - ax), std::min(kDeckSolidHalfWidth + R - ay, std::min(kDeckBottomOverFlipper + R - l.z, l.z - kWheelBottom + R)));
+            deepest = std::max(deepest, d);
+        }
+    }
+    return deepest;
+}
+
+void BoardSolidLines(const BoardPose& b, std::vector<float>& seg) {
+    seg.clear();
+    const Quat q = QNorm(b.q);
+    auto W = [&](float x, float y, float z) { V p = Rot(q, V{x, y, z}); return V{p.x + b.p[0], p.y + b.p[1], p.z + b.p[2]}; };
+    auto line = [&](V a, V c) { seg.insert(seg.end(), {a.x, a.y, a.z, c.x, c.y, c.z}); };
+    // the outline: the flat sides, then the rounded ends (nose +X, tail -X)
+    constexpr int kN = 64;
+    std::vector<float> ox, oy;
+    const float flatN = kDeckNoseEnd - kDeckSolidHalfWidth, flatT = -kDeckTailEnd - kDeckSolidHalfWidth;
+    for (int i = 0; i <= kN / 2; i++) {   // nose half-circle, from y = -w to +w
+        const float a = -kPi / 2.f + kPi * (float)i / (kN / 2);
+        ox.push_back(flatN + kDeckSolidHalfWidth * std::cos(a)); oy.push_back(kDeckSolidHalfWidth * std::sin(a));
+    }
+    for (int i = 0; i <= kN / 2; i++) {   // tail half-circle, from y = +w to -w
+        const float a = kPi / 2.f + kPi * (float)i / (kN / 2);
+        ox.push_back(-flatT + kDeckSolidHalfWidth * std::cos(a)); oy.push_back(kDeckSolidHalfWidth * std::sin(a));
+    }
+    const size_t m = ox.size();
+    for (size_t i = 0; i < m; i++) {
+        const size_t j = (i + 1) % m;
+        for (float base : {kDeckBottomOverFlipper, kDeckTopOverFlipper})
+            line(W(ox[i], oy[i], base + DeckKick(ox[i])), W(ox[j], oy[j], base + DeckKick(ox[j])));
+        if (i % 4 == 0) line(W(ox[i], oy[i], kDeckBottomOverFlipper + DeckKick(ox[i])), W(ox[i], oy[i], kDeckTopOverFlipper + DeckKick(ox[i])));
+    }
+    // across the deck, every 10 cm on the seat surface (to see its kick)
+    for (float x = -30.f; x <= 30.f; x += 10.f)
+        line(W(x, -kDeckSolidHalfWidth, kDeckTopOverFlipper + DeckKick(x)), W(x, kDeckSolidHalfWidth, kDeckTopOverFlipper + DeckKick(x)));
+    // the truck / wheel boxes
+    for (int sgn = -1; sgn <= 1; sgn += 2) {
+        const float x0 = sgn * kTruckZoneIn, x1 = sgn * kTruckZoneOut, w = kDeckSolidHalfWidth;
+        const float z0 = kWheelBottom, z1 = kDeckBottomOverFlipper;
+        const V c[8] = {W(x0, -w, z0), W(x1, -w, z0), W(x1, w, z0), W(x0, w, z0), W(x0, -w, z1), W(x1, -w, z1), W(x1, w, z1), W(x0, w, z1)};
+        for (int k = 0; k < 4; k++) { line(c[k], c[(k + 1) % 4]); line(c[4 + k], c[4 + (k + 1) % 4]); line(c[k], c[4 + k]); }
+    }
+}

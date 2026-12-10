@@ -81,6 +81,10 @@ public:
     bool autoStartKey = true;
     // "Lock knee" (2026-12-07, a studio setting, not saved in the clip): moving a foot leaves its knee where it is
     bool lockKnee = false;
+    // 2026-12-10 (owner: move the feet freely round the board, never through it): a foot handle stops where the shoe
+    // touches the board (BoardPenetration, board_mesh.h); a seated foot is held by the seating as before. Studio only
+    bool footCollide = true;
+    bool TakeBoardBlock() { const bool b = blockedByBoard_; blockedByBoard_ = false; return b; }   // a foot stopped at the board
     bool TakeKneeLimit() { const bool b = kneeLimited_; kneeLimited_ = false; return b; }   // the foot could not go there
     void BoardKneeLockEnd() { lockSet_[0] = lockSet_[1] = false; }
     void BoardKneeLockBegin(int side, float t);   // a board handle's gesture starts: remember where the knee is
@@ -167,6 +171,12 @@ public:
     // pelvis = false: without the pelvis offset and its leg re-solve (feet kept). Leg edits (rings, leg IK) are computed
     // on that pose: the re-solve rewrites thigh and calf, so measured after it a gesture fought it (2026-11-25 fix)
     void ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool raw = false, bool pelvis = true) const;
+    // the pose at t with these feet instead of the clip's (tests, measures)
+    void ComponentPoseWithFeet(float t, const BoardFeet& f, std::vector<FTr>& out) const {
+        feetOverride_ = &f;
+        ComponentPose(t, out, false);
+        feetOverride_ = nullptr;
+    }
     // edited pose without the trick leg weight: the value a key stores; for anything that becomes a pending change
     Quat EditedRaw(int bone, float t) const;
 
@@ -432,11 +442,14 @@ private:
     std::vector<std::vector<PosKey>*> PosLists(int bone);
     std::vector<const std::vector<PosKey>*> PosLists(int bone) const;
     void StoreFeet(int side, float t, const BoardFeet& f);
+    // footCollide: f, or the last values on the way from the stored ones to f before the shoe goes into the board
+    BoardFeet BlockedByBoard(int side, float t, const BoardFeet& f) const;
     bool BoardSlideTo(int side, const float target[3], float t);   // the slide that brings the ankle nearest the target
     bool SeatLockedKnee(int side, const float want[3], float t);   // "Lock knee" on a foot on the board; false: missed
     float lockKnee_[2][3] = {};           // the knee to keep, per side, during a board gesture
     bool lockSet_[2] = {false, false};
     bool kneeLimited_ = false;
+    mutable bool blockedByBoard_ = false;
 
     SkeletonFile skel_;
     MirrorMap map_;

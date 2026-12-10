@@ -11,6 +11,7 @@
 #include "body_model.h"
 #include <string>
 #include "../../SessionAnimLoader/Native/src/board.h"
+#include "../../SessionAnimLoader/Native/src/pelvis.h"
 
 struct BoardRig {
     int root = -1, deck = -1;
@@ -62,3 +63,24 @@ bool LoadBoardModel(const std::string& bytes, BoardModel& out, std::string& err)
 bool PlaceBoardModel(const BoardModel& m, const FTr& deck, bool onWheels, int triBone, Mesh& out);
 // the recorded board (BoardPose = the Flipper component, the same frame)
 bool PlaceBoardModel(const BoardModel& m, const BoardPose& board, int triBone, Mesh& out);
+
+// 2026-12-10 (owner: "move the feet freely around the board without them going through it; the sole still sets on the
+// deck"): the board as a solid for the Studio's foot handles (Studio only: the mod plays the values the handles store).
+// In the Flipper's frame: the deck from its bottom (2.2 cm over the Flipper, measured on board.glb) up to the surface the
+// feet seat on (kDeckTopOverFlipper), both following the kick (DeckKick), inside the game deck's outline (x -40.1 ..
+// +41.3, half width 10.3, rounded ends); under it two boxes round the trucks and wheels (x 17 .. 27 each way, down to
+// the wheels' bottom, -5.5). The shoe is tested at 9 points: heel, ball and tip of the sole, both edges under heel and
+// ball (pelvis.h half widths), the ankle and the middle of the foot, and the shin (5 balls, kShinRadius). Returns how deep the deepest point is inside (cm, 0:
+// none). The sole's points are at the toe bone's level, as the seating measures them.
+constexpr float kDeckBottomOverFlipper = 2.2f, kDeckTailEnd = -40.1f, kDeckNoseEnd = 41.3f, kDeckSolidHalfWidth = 10.3f;
+constexpr float kTruckZoneIn = 17.f, kTruckZoneOut = 27.f, kWheelBottom = -5.5f;
+// the shin as balls of this radius (body.glb's trouser leg: 7.2 to 7.7 cm on average round the shin bone, up to 10)
+constexpr float kShinRadius = 7.f;
+float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b);
+// the points BoardPenetration tests (component space) and each one's radius (0: a point of the shoe); returns how many
+constexpr int kBoardSolidPoints = 14;
+int BoardSolidPoints(const FTr* cs, const PelvisRig& r, int s, float out[kBoardSolidPoints][3], float radius[kBoardSolidPoints]);
+// 2026-12-10 (owner: "show the collider"): the edges of the solid BoardPenetration tests, as line segments in component
+// space (6 floats each: from, to): the deck's outline at its bottom and at the seat surface, joined every few cm, and
+// the two truck / wheel boxes
+void BoardSolidLines(const BoardPose& b, std::vector<float>& seg);

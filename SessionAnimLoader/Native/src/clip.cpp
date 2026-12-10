@@ -301,7 +301,7 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
             c.boardFeet.roll[s] = (float)ro;
             double ri;   // 2026-12-08
             if (!OptNum(f, "rise", 0, ri, err, fld + ".rise")) return false;
-            if (ri < kFootRiseMin || ri > kFootRiseMax) return Fail(err, fld + ".rise: -25 to 40 cm expected");
+            if (ri < kFootRiseMin || ri > kFootRiseMax) return Fail(err, fld + ".rise: -80 to 40 cm expected");
             c.boardFeet.rise[s] = (float)ri;
             if (!OptBool(f, "on", false, c.boardFeet.placed[s], err, fld + ".on")) return false;
             if (const JValue* sl = f ? f->get("slide") : nullptr) {
@@ -337,7 +337,7 @@ bool ParseClip(const std::string& text, const std::string& file, Clip& out, std:
                 if (!OptNum(&key, "roll", 0, roll, err, field + ".roll") || !OptBool(&key, "on", true, on, err, field + ".on") ||
                     !OptNum(&key, "rise", 0, rise, err, field + ".rise")) return false;
                 if (std::fabs(roll) > kFootRollFreeMax) return Fail(err, field + ".roll: -90 to 90 degrees expected");
-                if (rise < kFootRiseMin || rise > kFootRiseMax) return Fail(err, field + ".rise: -25 to 40 cm expected");
+                if (rise < kFootRiseMin || rise > kFootRiseMax) return Fail(err, field + ".rise: -80 to 40 cm expected");
                 PosKey b = a;
                 b.v[0] = (float)turn; b.v[1] = (float)lift; b.v[2] = (float)roll;
                 PosKey o = a;   // feetC: on, rise (2026-12-08), -

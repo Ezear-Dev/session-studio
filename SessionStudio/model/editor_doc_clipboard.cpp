@@ -139,7 +139,12 @@ EditorDoc::PasteResult EditorDoc::Paste(float t) {
         if (r.pasted == 0) return r;
         Checkpoint("paste pose");
         if (rot) SetPelvisRot(cbRot_, tPose);
-        if (feet) for (int s = 0; s < 2; s++) if (cbHasFoot_[s]) StoreFeet(s, tPose, cbFeet_);
+        if (feet) {   // 2026-12-10: pasted as copied (the board does not block a paste)
+            const bool was = footCollide;
+            footCollide = false;
+            for (int s = 0; s < 2; s++) if (cbHasFoot_[s]) StoreFeet(s, tPose, cbFeet_);
+            footCollide = was;
+        }
         pending_ = std::move(pend);
         if (pel) { pelPending_ = true; for (int k = 0; k < 3; k++) pel_[k] = cbPel_[k]; }
         CommitKey(tPose);

@@ -1452,12 +1452,33 @@ TEST(feet_seated_roll_rides_on_the_edge) {
     std::printf("seated roll, automatic seating: lowest edge %+.2f cm, %.3f cm from the plain snap\n", SoleEdgeOverDeck(q30.data(), a.rig, 0, deck), Dist(q30[lf], p30[lf]));
 }
 
-// 2026-12-10 (owner, KickFlip_7): a foot may be lowered down to -25 cm (was -10); a clip with -25 loads, -26 is refused
-TEST(feet_rise_goes_down_to_25_cm) {
-    CHECK(kFootRiseMin == -25.f);
+// 2026-12-10 (owner, KickFlip_7: "the rise as low as the skeleton allows"): a foot may be lowered down to -80 cm; a rise
+// the leg cannot reach stops with the leg straight (the ankle never further from the hip than the leg is long)
+TEST(feet_rise_goes_down_to_the_legs_reach) {
+    CHECK(kFootRiseMin == -80.f);
     std::string err;
     Clip ok, bad;
-    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"x","trigger":{"states":["Manual"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"rise":-25}}})", "x", ok, err));
-    CHECK(ok.boardFeet.rise[0] == -25.f);
-    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"x","trigger":{"states":["Manual"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"rise":-26}}})", "x", bad, err));
+    CHECK(ParseClip(R"({"format":"sanim","version":1,"name":"x","trigger":{"states":["Manual"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"rise":-80}}})", "x", ok, err));
+    CHECK(ok.boardFeet.rise[0] == -80.f);
+    CHECK(!ParseClip(R"({"format":"sanim","version":1,"name":"x","trigger":{"states":["Manual"]},"play":{"duration":1},"tracks":{},"boardFeet":{"left":{"rise":-81}}})", "x", bad, err));
+    // no deck (a foot in the air): lowered along its sole's normal until the leg is straight
+    const auto par = RefParents();
+    const int n = (int)par.size();
+    const PelvisRig rig = BuildPelvisRig(RefNames(), par.data(), n);
+    const std::vector<FTr> base = Bent();
+    const FTr &T0 = base[rig.thigh[0]], &K0 = base[rig.calf[0]], &F0 = base[rig.foot[0]];
+    const float legLen = Dist(T0, K0) + Dist(K0, F0);
+    float prev = -1.f;
+    for (const float rise : {-5.f, -20.f, -40.f, -80.f}) {
+        BoardFeet f;
+        f.rise[0] = rise;
+        std::vector<FTr> cs = base;
+        CHECK(ApplyBoardFeet(cs.data(), n, rig, f, nullptr));
+        const float hipAnkle = Dist(cs[rig.thigh[0]], cs[rig.foot[0]]), shin = Dist(cs[rig.calf[0]], cs[rig.foot[0]]);
+        std::printf("rise %.0f, no deck: hip-ankle %.2f cm (leg %.2f), shin %.2f (was %.2f)\n", rise, hipAnkle, legLen, shin, Dist(K0, F0));
+        CHECK(hipAnkle <= legLen + 0.05f);                 // never past the leg's length
+        CHECK_NEAR(shin, Dist(K0, F0), 0.05);              // the shin keeps its length
+        CHECK(hipAnkle >= prev - 0.01f);                   // lower asks, never less far
+        prev = hipAnkle;
+    }
 }

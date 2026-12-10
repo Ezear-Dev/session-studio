@@ -152,6 +152,10 @@ void App::StageOverlays(const ImVec2& p0, const ImVec2& sz) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("A floor at the game's ground reference (height 0), with the skater's front in red.\nIn tricks, the game's own animation dips below it for a few frames (the pop):\nthe feet then go through it. That is the recording, not your clip.");
             if (ui::Switch("##realboard", &showRealBoard_, "Board")) SaveSetting(settings_, "ui.realboard", showRealBoard_ ? "1" : "0");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("The game's board as it moved when this movement was recorded (light arrow = nose).\nIn game, physics moves it a little differently every time. Trucks and wheels are drawn rigid.\nYour clip does not change the board.");
+            if (doc_.HasRealBoard()) {
+                if (ui::Switch("##collider", &showCollider_, "Collider")) SaveSetting(settings_, "ui.collider", showCollider_ ? "1" : "0");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("The shape the feet bump into when you move them (Studio only):\nthe deck, the trucks and wheels, and the selected leg's test points\n(dots: the shoe; circles: the shin). Red: inside the board.");
+            }
             if (doc_.HasFigure() && !doc_.HasRealBoard()) {
                 ImGui::TextDisabled("This recording has no board:\nuse \"record again\", then do the move in game.");
                 if (ui::Switch("##board", &showBoard_, "Approximate board")) SaveSetting(settings_, "ui.board", showBoard_ ? "1" : "0");
@@ -600,6 +604,37 @@ void App::ViewPanel() {
             for (int k = 0; k < 4; k++) dl->AddLine(sp[0][k], sp[1][k], k == 0 ? IM_COL32(255, 230, 120, 200) : col, k == 0 ? 2.f : 1.f);
         }
     }
+    // 2026-12-10 (owner: "show the collider"): the solid the foot handles bump into, and the selected leg's test points
+    if (showCollider_ && doc_.HasRealBoard()) {
+        BoardPose cbp;
+        if (landLockedHere ? doc_.OriginBoard(t_, cbp) : doc_.BoardAt(t_, cbp)) {
+            std::vector<float> seg;
+            BoardSolidLines(cbp, seg);
+            const ImU32 colSolid = IM_COL32(80, 220, 255, 170);
+            for (size_t i = 0; i + 5 < seg.size(); i += 6) {
+                ImVec2 a, c;
+                if (PU(&seg[i], a) && PU(&seg[i + 3], c)) dl->AddLine(a, c, colSolid, 1.f);
+            }
+            const int legSide = sel_ >= 0 && sel_ < n ? doc_.LegSide(sel_) : -1;
+            const PelvisRig crig = BuildPelvisRig(s.names, s.parents.data(), n);
+            if (legSide >= 0 && crig.Ok()) {
+                float pts[kBoardSolidPoints][3], rad[kBoardSolidPoints];
+                const int np = BoardSolidPoints(csV.data(), crig, legSide, pts, rad);
+                const float deep = BoardPenetration(csV.data(), crig, legSide, cbp);
+                const ImU32 colPt = deep > 0.3f ? IM_COL32(255, 70, 60, 230) : IM_COL32(255, 220, 90, 230);
+                float up[3] = {0.f, 0.f, 1.f};
+                QRotVec(cbp.q, up[0], up[1], up[2]);
+                for (int i = 0; i < np; i++) {
+                    ImVec2 a;
+                    if (!PU(pts[i], a)) continue;
+                    if (rad[i] <= 0.f) { dl->AddCircleFilled(a, 3.f, colPt); continue; }
+                    const float e[3] = {pts[i][0] + up[0] * rad[i], pts[i][1] + up[1] * rad[i], pts[i][2] + up[2] * rad[i]};
+                    ImVec2 c;   // the ball's size on screen, measured along the board's up
+                    if (PU(e, c)) dl->AddCircle(a, std::sqrt((c.x - a.x) * (c.x - a.x) + (c.y - a.y) * (c.y - a.y)), colPt, 24, 1.f);
+                }
+            }
+        }
+    }
     for (int b = 0; b < n && !body; b++) {   // bone lines: skeleton view only
         const int p = s.parents[b];
         if (p < 0 || skip(b) || refBone(b) || refBone(p)) continue;
@@ -759,18 +794,20 @@ void App::ViewPanel() {
                         char msg[80];
                         if (rollLock_ == 3) snprintf(msg, sizeof(msg), "heel up / toes up: %.0f deg", shown.lift[side]);
                         else snprintf(msg, sizeof(msg), rollLock_ == 2 ? (riseMode ? "roll on its length: %.0f deg (at most 90)" : "roll on the edge: %.0f deg (at most 30)") : "turn flat: %.0f deg", rollLock_ == 2 ? shown.roll[side] : shown.turn[side]);
+                        if (doc_.TakeBoardBlock()) snprintf(msg + strlen(msg), sizeof(msg) - strlen(msg), ", at the board");
                         if (status_ != msg) Status(msg);
                     }
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2] && riseMode) {
                     ok = doc_.BoardFootRiseTo(side, target, t_);   // the vertical arrow: the whole foot up or down (rise)
-                    char msg[64];
-                    snprintf(msg, sizeof(msg), "foot height: %.1f cm from the game's foot", doc_.FeetAt(t_).rise[side]);
+                    char msg[80];
+                    snprintf(msg, sizeof(msg), "foot height: %.1f cm from the game's foot%s", doc_.FeetAt(t_).rise[side], doc_.TakeBoardBlock() ? ", at the board" : "");
                     if (status_ != msg) Status(msg);
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2])
                     ok = doc_.BoardFootLiftTo(side, target, t_);   // the vertical arrow: heel up, or toes up going down
                 else ok = doc_.BoardFootTo(side, target, t_);     // the other arrows: slide on the deck
                 if (!ok) Status("not possible here");
                 if (doc_.TakeKneeLimit()) Status("knee locked: the foot stays one shin from its knee (untick Lock knee to go further)");
+                if (doc_.TakeBoardBlock()) Status("the foot touches the board: it stops there");
             }
             usingGizmo = ImGuizmo::IsUsing();
             if (usingGizmo && ringBuilt) {   // the first frame of a ring gesture: keep this ring until it ends
@@ -799,6 +836,7 @@ void App::ViewPanel() {
             const bool body = bodyFollow_ && ikKind == IkJoint::End && !leg;   // P6 lot 2: the spine follows the hand
             if (!(body ? doc_.IkMoveHandBody(ikH, target, keepHand_, t_) : doc_.IkMoveJoint(sel_, target, keepInPlace_, keepHand_, t_))) Status("IK not possible here");
             if (doc_.TakeKneeLimit()) Status("knee locked: the foot stays one shin from its knee (untick Lock knee to go further)");
+            if (doc_.TakeBoardBlock()) Status("the foot touches the board: it stops there");
         }
         usingGizmo = ImGuizmo::IsUsing();
         if (!usingGizmo && dragCheckpointed_) doc_.IkEnd();

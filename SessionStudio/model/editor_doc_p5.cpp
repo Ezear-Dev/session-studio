@@ -1,5 +1,6 @@
 // Session Studio -- EditorDoc: hand IK and per-bone timeline rows.
 #include "editor_doc.h"
+#include "board_mesh.h"
 #include "ik.h"
 #include <algorithm>
 #include <cmath>
@@ -24,7 +25,57 @@ float Tenth(float v) { return std::round(v * 10.f) / 10.f; }
 }
 
 // a held clip keeps one value for all the time; else the side's settings are keyed at t
-void EditorDoc::StoreFeet(int side, float t, const BoardFeet& f) {
+BoardFeet EditorDoc::BlockedByBoard(int side, float t, const BoardFeet& f) const {
+    if (!footCollide || !rig_.Ok() || !BoardFeetOn() || side < 0 || side > 1) return f;
+    BoardPose b;
+    if (!BoardAt(t, b)) return f;   // no board recorded: nothing to bump into
+    float sw[2] = {-1.f, -1.f};
+    SeatWeightsAt(t, f, sw);
+    if (sw[side] >= 0.5f) return f;   // seated: the seating lays the sole on the deck
+    const BoardFeet old = FeetAt(t);
+    float ankle[3] = {0.f, 0.f, 0.f};
+    auto depth = [&](const BoardFeet& x) {
+        std::vector<FTr> cs;
+        feetOverride_ = &x;
+        ComponentPose(t, cs, false);
+        feetOverride_ = nullptr;
+        if ((int)cs.size() != (int)skel_.names.size()) return 0.f;
+        const FTr& F = cs[rig_.foot[side]];
+        ankle[0] = F.px; ankle[1] = F.py; ankle[2] = F.pz;
+        return BoardPenetration(cs.data(), rig_, side, b);
+    };
+    auto mix = [&](float u) {   // this side's values, u of the way from the stored ones to f
+        BoardFeet x = f;
+        auto l = [&](float a, float z) { return a + (z - a) * u; };
+        x.knee[side] = l(old.knee[side], f.knee[side]);
+        x.slide[side][0] = l(old.slide[side][0], f.slide[side][0]);
+        x.slide[side][1] = l(old.slide[side][1], f.slide[side][1]);
+        x.turn[side] = l(old.turn[side], f.turn[side]);
+        x.lift[side] = l(old.lift[side], f.lift[side]);
+        x.roll[side] = l(old.roll[side], f.roll[side]);
+        x.rise[side] = l(old.rise[side], f.rise[side]);
+        return x;
+    };
+    // a shoe already in it (an older clip) may move, never deeper; 3 mm for the deck's curves and the sole's points
+    // 2026-12-10 (measured: 0.05 cm more at each step crept 0.8 cm into the board over a drag): never deeper than before
+    const float allow = std::max(0.3f, depth(old));
+    const float a0[3] = {ankle[0], ankle[1], ankle[2]};
+    const float d1 = depth(f);
+    const float far = std::sqrt((ankle[0] - a0[0]) * (ankle[0] - a0[0]) + (ankle[1] - a0[1]) * (ankle[1] - a0[1]) + (ankle[2] - a0[2]) * (ankle[2] - a0[2]));
+    // the first step on the way that goes in, steps of at most 0.75 cm of the ankle (the deck is 1.6 cm thick): a quick
+    // drag never jumps through the board
+    const int steps = std::clamp((int)std::ceil(far / 0.75f), 1, 120);
+    float hi = -1.f;
+    for (int i = 1; i <= steps; i++) if ((i == steps ? d1 : depth(mix((float)i / steps))) > allow) { hi = (float)i / steps; break; }
+    if (hi < 0.f) return f;
+    float lo = hi - 1.f / steps;
+    for (int i = 0; i < 10; i++) { const float m = 0.5f * (lo + hi); (depth(mix(m)) > allow ? hi : lo) = m; }
+    blockedByBoard_ = true;
+    return mix(lo);
+}
+
+void EditorDoc::StoreFeet(int side, float t, const BoardFeet& fAsked) {
+    const BoardFeet f = BlockedByBoard(side, t, fAsked);
     BoardFeet& c = clip_.boardFeet;
     if (IsHold()) {
         c.knee[side] = f.knee[side]; c.turn[side] = f.turn[side]; c.lift[side] = f.lift[side];
@@ -916,6 +967,11 @@ bool EditorDoc::OldLegKeys() const {
 }
 
 bool EditorDoc::ConvertLegKeys(float t, float* worstCm, float* worstDeg) {
+    struct NoCollide {   // 2026-12-10: the conversion fits the old keyed pose as it was (the board does not block it)
+        bool& b; bool was;
+        explicit NoCollide(bool& x) : b(x), was(x) { b = false; }
+        ~NoCollide() { b = was; }
+    } noCollide(footCollide);
     if (worstCm) *worstCm = 0.f;
     if (worstDeg) *worstDeg = 0.f;
     if (!OldLegKeys() || BoneCount() == 0) return false;
