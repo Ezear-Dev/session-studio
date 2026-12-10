@@ -72,11 +72,11 @@ TEST(board_solid_holds_the_shoe_out) {
     CHECK(atTruck > 0.5f);
 }
 
-// the owner's KickFlip_7: in the air the right foot can be lowered onto the board and no further; out of it it moves
+// the owner's KickFlip_6 (KickFlip_7, measured first, was never saved): in the air the right foot can be lowered onto the board and no further; out of it it moves
 // freely; a paste or a conversion is not blocked (skipped without the owner's files)
 TEST(board_solid_stops_the_foot_handle) {
     const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
-    const char* name = "KickFlip_RGS_regular_7.sanim";
+    const char* name = "KickFlip_RGS_regular_6.sanim";
     std::string skel, text, fig, err;
     if (!ReadFile(dir + "_skeleton.json", skel) || !ReadFile(dir + name, text)) return;
     EditorDoc d;
@@ -120,7 +120,7 @@ TEST(board_solid_stops_the_foot_handle) {
         d.ComponentPose(t, after, false);
         const float deep = BoardPenetration(after.data(), rig, 1, b);
         const float moved = std::sqrt((after[rig.foot[1]].px - F.px) * (after[rig.foot[1]].px - F.px) + (after[rig.foot[1]].py - F.py) * (after[rig.foot[1]].py - F.py) + (after[rig.foot[1]].pz - F.pz) * (after[rig.foot[1]].pz - F.pz));
-        std::printf("KickFlip_7 t %.2f: right foot pulled at the board: moved %.1f cm, %s, %.2f cm in it, at most %.2f on the way (board up z %.2f)\n",
+        std::printf("KickFlip_6 t %.2f: right foot pulled at the board: moved %.1f cm, %s, %.2f cm in it, at most %.2f on the way (board up z %.2f)\n",
                     t, moved, blocked ? "stopped" : "not stopped", deep, worstOnWay, up[2]);
         CHECK(deep <= 0.36f);        // never into the board past the tolerance
         CHECK(worstOnWay <= 0.5f);   // nor through it on the way
@@ -140,7 +140,7 @@ TEST(board_solid_stops_the_foot_handle) {
         d.BoardFootTo(1, target, 0.23f);
         std::vector<FTr> after;
         d.ComponentPose(0.23f, after, false);
-        std::printf("KickFlip_7 t 0.23, collide off: %.2f cm in the board\n", BoardPenetration(after.data(), rig, 1, b));
+        std::printf("KickFlip_6 t 0.23, collide off: %.2f cm in the board\n", BoardPenetration(after.data(), rig, 1, b));
         (void)F;
     }
 }

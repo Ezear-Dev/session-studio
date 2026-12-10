@@ -98,8 +98,12 @@ void EditorDoc::StoreFeet(int side, float t, const BoardFeet& fAsked) {
         one(clip_.feetC[side], v.on[side] >= 0.5f ? 1.f : 0.f, v.rise[side], 0.f, false);
     };
     // the first key in the middle: the start keeps what it had (as for the bones)
-    if (clip_.feetA[side].empty() && autoStartKey && t > kKeyEps) {
-        put(0.f, c);
+    // 2026-12-10 (owner: a foot moved between the flip and the landing changed the legs at the flip and the landing too):
+    // the body's automatic keys sit at the start, the flip and the landing (SeedKeys), the legs' only at the start. A
+    // foot's first key now gets the same instants, holding what the foot had there (the game's foot, unless set)
+    if (clip_.feetA[side].empty() && autoStartKey) {
+        for (float st : seedFeet_ ? SeedTimes() : std::vector<float>{0.f})
+            if (std::fabs(st - t) >= kKeyEps && st <= clip_.duration + kKeyEps) put(st, c);
     }
     put(t, f);
     c.knee[side] = c.turn[side] = c.lift[side] = c.roll[side] = c.rise[side] = c.slide[side][0] = c.slide[side][1] = 0.f;   // the keys replace them
@@ -197,6 +201,20 @@ bool EditorDoc::SeatLockedKnee(int side, const float want[3], float t) {
     return off <= 1.5f * 1.5f;
 }
 
+// a foot the automatic seating leaves free here (a trick before its landing, a foot the game lifts): dragged the
+// player's way, slide and rise together (BoardSlideTo)
+bool EditorDoc::BoardFootFree(int side, float t) const {
+    if (!BoardFeetOn() || side < 0 || side > 1 || !rig_.Ok()) return false;
+    const BoardFeet w = FeetAt(t);
+    BoardPose deck;
+    if (!w.autoSeat || !DeckFor(t, deck)) return false;
+    BoardFeet probe = w;
+    if (!probe.Side(side)) probe.slide[side][0] = 1e-3f;
+    float sw[2] = {-1.f, -1.f};
+    SeatWeightsAt(t, probe, sw);
+    return sw[side] >= 0.f && sw[side] < 0.5f;
+}
+
 bool EditorDoc::BoardSlideTo(int side, const float target[3], float t) {
     BoardFeet w = FeetAt(t);
     BoardFeet base = w;
@@ -243,10 +261,89 @@ bool EditorDoc::BoardSlideTo(int side, const float target[3], float t) {
         };
         const float D = det3(a, b, u);
         if (std::fabs(D) > 0.2f) {   // the deck's up well off the sole's plane
-            const float s0 = det3(v, b, u) / D, s1 = det3(a, v, u) / D, r = det3(a, b, v) / D;
-            w.slide[side][0] = Tenth(std::clamp(s0, -kFootSlideMax, kFootSlideMax));
-            w.slide[side][1] = Tenth(std::clamp(s1, -kFootSlideMax, kFootSlideMax));
-            w.rise[side] = Tenth(std::clamp(r, kFootRiseMin, kFootRiseMax));
+            float x[3] = {det3(v, b, u) / D, det3(a, v, u) / D, det3(a, b, v) / D};
+            // 2026-12-10 (same report: pulled on Y, the left foot of KickFlip_6 also went 26 cm up over 40 cm): the slide
+            // and rise are not laid out exactly along those axes (the turn, the deck's kick, the leg), and as the arrow
+            // starts again from the foot as shown at each frame, a miss of 0.3-0.5 cm a frame added up. The miss is
+            // measured on the foot as placed and taken off again (up to 4 passes, each kept only if it gets nearer)
+            // (only within the limits: past one, the passes would make up for it with the other values, off the line)
+            const int fb = rig_.foot[side];
+            auto ankleOf = [&](const float y[3], float o[3]) {
+                BoardFeet trial = w;
+                trial.slide[side][0] = y[0];
+                trial.slide[side][1] = y[1];
+                trial.rise[side] = y[2];
+                std::vector<FTr> now;
+                feetOverride_ = &trial;
+                ComponentPose(t, now, false);
+                feetOverride_ = nullptr;
+                if ((int)now.size() <= fb) return false;
+                for (int k = 0; k < 3; k++) o[k] = (&now[fb].px)[k];
+                return true;
+            };
+            if (x[0] >= -kFootSlideMax && x[0] <= kFootSlideMax && x[1] >= -kFootSlideMax && x[1] <= kFootSlideMax && x[2] >= kFootRiseMin && x[2] <= kFootRiseMax) {
+                float A[3];
+                if (ankleOf(x, A)) {
+                    auto missOf = [&](const float p[3], float e[3]) { for (int k = 0; k < 3; k++) e[k] = target[k] - p[k]; return std::sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]); };
+                    float e[3];
+                    float err = missOf(A, e);
+                    for (int it = 0; it < 4 && err > 0.02f; it++) {
+                        const float y[3] = {x[0] + det3(e, b, u) / D, x[1] + det3(a, e, u) / D, x[2] + det3(a, b, e) / D};
+                        float A2[3], e2[3];
+                        if (!ankleOf(y, A2)) break;
+                        const float err2 = missOf(A2, e2);
+                        if (err2 >= err - 1e-3f) break;
+                        for (int k = 0; k < 3; k++) { x[k] = y[k]; e[k] = e2[k]; }
+                        err = err2;
+                    }
+                }
+            }
+            const float s0 = x[0], s1 = x[1], r = x[2];
+            // 2026-12-10 (owner: "I pull on Y, the foot stops, then slides off another way if I keep pulling"): each value
+            // was held at its own limit, so once the rise reached +40 (or a slide 80) the other two took the rest of the
+            // pull and the foot left the arrow's line (measured: up to 85 cm off it). The three values now stop together,
+            // at the point of the line where the first one reaches its limit
+            const float cur[3] = {w.slide[side][0], w.slide[side][1], w.rise[side]};
+            const float want[3] = {s0, s1, r};
+            const float lo[3] = {-kFootSlideMax, -kFootSlideMax, kFootRiseMin}, hi[3] = {kFootSlideMax, kFootSlideMax, kFootRiseMax};
+            float share = 1.f;
+            for (int k = 0; k < 3; k++) {
+                const float d = want[k] - cur[k];
+                const float room = d > 0.f ? hi[k] - cur[k] : lo[k] - cur[k];   // from the value as stored
+                if (want[k] > hi[k] || want[k] < lo[k]) share = std::min(share, std::fabs(d) > 1e-6f ? std::max(0.f, room / d) : 0.f);
+            }
+            w.slide[side][0] = Tenth(std::clamp(cur[0] + (want[0] - cur[0]) * share, -kFootSlideMax, kFootSlideMax));
+            w.slide[side][1] = Tenth(std::clamp(cur[1] + (want[1] - cur[1]) * share, -kFootSlideMax, kFootSlideMax));
+            w.rise[side] = Tenth(std::clamp(cur[2] + (want[2] - cur[2]) * share, kFootRiseMin, kFootRiseMax));
+            if (share < 1.f) footAtLimit_ = true;
+            // 2026-12-10 (same report, KickFlip_6 left foot at 0.45 s pulled on X): once the leg is straight the mod shortens
+            // the rise first, then the slide, so the foot went on along the leg's reach, 50 cm off the arrow's line. The
+            // foot stops where it leaves the line: its move aside may be 0.05 cm plus a fifth of its move along the pull (a
+            // fixed 0.5 cm still crept 10 cm along the leg's reach over a long pull, 0.5 cm a frame)
+            {
+                float A0[3], Af[3];
+                const float d[3] = {want[0] - cur[0], want[1] - cur[1], want[2] - cur[2]};
+                auto at = [&](float sh, float o[3]) { const float y[3] = {cur[0] + d[0] * sh, cur[1] + d[1] * sh, cur[2] + d[2] * sh}; return ankleOf(y, o); };
+                auto off = [&](const float p[3]) {   // true when the foot left the pull's line
+                    float dir[3] = {target[0] - A0[0], target[1] - A0[1], target[2] - A0[2]};
+                    const float L = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+                    if (L < 1e-4f) return false;
+                    for (float& c : dir) c /= L;
+                    const float m[3] = {p[0] - A0[0], p[1] - A0[1], p[2] - A0[2]};
+                    const float along = m[0] * dir[0] + m[1] * dir[1] + m[2] * dir[2];
+                    const float ax = m[0] - along * dir[0], ay = m[1] - along * dir[1], az = m[2] - along * dir[2];
+                    return std::sqrt(ax * ax + ay * ay + az * az) > 0.05f + 0.2f * std::max(0.f, along);
+                };
+                if (ankleOf(cur, A0) && at(share, Af) && off(Af)) {
+                    float a0 = 0.f, a1 = share;
+                    for (int i = 0; i < 10; i++) { const float m = 0.5f * (a0 + a1); float p[3]; (at(m, p) && !off(p) ? a0 : a1) = m; }
+                    share = a0;
+                    w.slide[side][0] = Tenth(std::clamp(cur[0] + d[0] * share, -kFootSlideMax, kFootSlideMax));
+                    w.slide[side][1] = Tenth(std::clamp(cur[1] + d[1] * share, -kFootSlideMax, kFootSlideMax));
+                    w.rise[side] = Tenth(std::clamp(cur[2] + d[2] * share, kFootRiseMin, kFootRiseMax));
+                    footAtLimit_ = true;
+                }
+            }
             StoreFeet(side, t, w);
             return true;
         }
@@ -312,6 +409,17 @@ bool EditorDoc::BoardSlideTo(int side, const float target[3], float t) {
                 float d[2];
                 FootSlideToward(csNow.data(), rig_, side, target, d, dk, 0.1f);
                 for (int k = 0; k < 2; k++) sl[k] = std::clamp(w.slide[side][k] + d[k], -kFootSlideMax, kFootSlideMax);
+            }
+        }
+        // 2026-12-10 (owner: pulled on, the foot stopped, then slid off another way): a slide held at its limit (80 cm)
+        // left the rest of the pull to the other one (measured: 27 cm off the arrow's line). The foot stops there whole
+        for (int k = 0; k < 2; k++) {
+            const float c = w.slide[side][k];
+            if (std::fabs(sl[k]) >= kFootSlideMax - 1e-3f && (sl[k] - c) * sl[k] >= 0.f && std::fabs(sl[1 - k] - w.slide[side][1 - k]) > 1e-3f) {
+                sl[0] = w.slide[side][0];
+                sl[1] = w.slide[side][1];
+                footAtLimit_ = true;
+                break;
             }
         }
     }
@@ -855,10 +963,9 @@ void EditorDoc::RetargetVariant(const FigureVariant& v) {
     pending_.clear();
 }
 
-int EditorDoc::SeedKeys() {
-    LockGuard lockGuard{*this};   // 2026-11-26: locked start and end, after the change
-    if (!HasFigure() || !clip_.tracks.empty() || !IsTrickClip() || !HasSkeleton()) return 0;
+std::vector<float> EditorDoc::SeedTimes() const {
     std::vector<float> times{0.f};
+    if (!HasFigure() || !IsTrickClip()) return times;
     for (int ph : {2, 4}) {   // flip, landing
         const float pt = PhaseStart(ph);
         if (pt <= 0.f || pt > clip_.duration) continue;
@@ -866,6 +973,13 @@ int EditorDoc::SeedKeys() {
         for (float t : times) if (std::fabs(t - pt) < 1.5f / 30.f) near = true;
         if (!near) times.push_back(pt);
     }
+    return times;
+}
+
+int EditorDoc::SeedKeys() {
+    LockGuard lockGuard{*this};   // 2026-11-26: locked start and end, after the change
+    if (!HasFigure() || !clip_.tracks.empty() || !IsTrickClip() || !HasSkeleton()) return 0;
+    const std::vector<float> times = SeedTimes();
     int count = 0;
     for (int b = 0; b < BoneCount(); b++) {
         if (!IsEditable(b)) continue;
@@ -971,7 +1085,7 @@ bool EditorDoc::ConvertLegKeys(float t, float* worstCm, float* worstDeg) {
         bool& b; bool was;
         explicit NoCollide(bool& x) : b(x), was(x) { b = false; }
         ~NoCollide() { b = was; }
-    } noCollide(footCollide);
+    } noCollide(footCollide), noSeed(seedFeet_);   // nor the automatic keys (the old keys are fitted as they were)
     if (worstCm) *worstCm = 0.f;
     if (worstDeg) *worstDeg = 0.f;
     if (!OldLegKeys() || BoneCount() == 0) return false;

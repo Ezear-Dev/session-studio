@@ -85,6 +85,7 @@ public:
     // touches the board (BoardPenetration, board_mesh.h); a seated foot is held by the seating as before. Studio only
     bool footCollide = true;
     bool TakeBoardBlock() { const bool b = blockedByBoard_; blockedByBoard_ = false; return b; }   // a foot stopped at the board
+    bool TakeFootLimit() { const bool b = footAtLimit_; footAtLimit_ = false; return b; }   // a dragged foot stopped at its rise / slide limit
     bool TakeKneeLimit() { const bool b = kneeLimited_; kneeLimited_ = false; return b; }   // the foot could not go there
     void BoardKneeLockEnd() { lockSet_[0] = lockSet_[1] = false; }
     void BoardKneeLockBegin(int side, float t);   // a board handle's gesture starts: remember where the knee is
@@ -200,6 +201,7 @@ public:
     // P6: an empty trick clip gets a key on every editable bone at the start, the flip and the landing of the original
     // animation (the game's pose there). Nothing for a loop clip, a clip with keys, or without a figure. Returns the key count.
     int SeedKeys();
+    std::vector<float> SeedTimes() const;   // the instants SeedKeys keys (start; a trick: its flip and landing too)
 
     // hand IK: UpperArm -> Forearm -> Hand chain on the side of the given bone (arm, hand or finger)
     // also Thigh -> Calf -> Foot for a leg bone (hand = the foot), only if the foot is editable
@@ -255,6 +257,7 @@ public:
     bool BoardKneeToward(int side, const float target[3], float t);
     bool BoardKneeSet(int side, float deg, float t);   // the same knee turn by its value (inspector slider)
     bool BoardFootTo(int side, const float target[3], float t);
+    bool BoardFootFree(int side, float t) const;   // 2026-12-10: the seating leaves this foot free here (its arrows move it as they point)
     bool BoardFootTurnTo(int side, Quat footComp, float t);
     // 2026-12-05 (owner: the rings spun out of control): the ring is built on the turn axis and adds its own step each
     // frame; the heel / toes follow the height of the Pull handle's vertical arrow
@@ -450,6 +453,8 @@ private:
     bool lockSet_[2] = {false, false};
     bool kneeLimited_ = false;
     mutable bool blockedByBoard_ = false;
+    bool footAtLimit_ = false;
+    bool seedFeet_ = true;   // a foot's first key also keys SeedTimes (off for the leg key conversion)
 
     SkeletonFile skel_;
     MirrorMap map_;

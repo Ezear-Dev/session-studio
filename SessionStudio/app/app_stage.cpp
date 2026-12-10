@@ -798,7 +798,9 @@ void App::ViewPanel() {
                         if (status_ != msg) Status(msg);
                     }
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2] && riseMode) {
-                    ok = doc_.BoardFootRiseTo(side, target, t_);   // the vertical arrow: the whole foot up or down (rise)
+                    // the vertical arrow: the whole foot up or down. 2026-12-10 (owner: the handles "react badly"): a free
+                    // foot goes straight up as the arrow points (the rise alone follows the deck's up, sideways in a flip)
+                    ok = doc_.BoardFootFree(side, t_) ? doc_.BoardFootTo(side, target, t_) : doc_.BoardFootRiseTo(side, target, t_);
                     char msg[80];
                     snprintf(msg, sizeof(msg), "foot height: %.1f cm from the game's foot%s", doc_.FeetAt(t_).rise[side], doc_.TakeBoardBlock() ? ", at the board" : "");
                     if (status_ != msg) Status(msg);
@@ -808,6 +810,7 @@ void App::ViewPanel() {
                 if (!ok) Status("not possible here");
                 if (doc_.TakeKneeLimit()) Status("knee locked: the foot stays one shin from its knee (untick Lock knee to go further)");
                 if (doc_.TakeBoardBlock()) Status("the foot touches the board: it stops there");
+                if (doc_.TakeFootLimit()) Status("the foot is at its limit (leg straight, raised 40 cm or slid 80 cm): it stops there");
             }
             usingGizmo = ImGuizmo::IsUsing();
             if (usingGizmo && ringBuilt) {   // the first frame of a ring gesture: keep this ring until it ends

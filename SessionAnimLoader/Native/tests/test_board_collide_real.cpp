@@ -1,4 +1,4 @@
-// 2026-12-10 (owner: "the collider does not follow the board"): 12-step drags of the right foot of the owner's KickFlip_7
+// 2026-12-10 (owner: "the collider does not follow the board"): 12-step drags of the right foot of the owner's KickFlip_6
 // in 26 directions, measured against the real board (board.glb's triangles placed as the Studio draws them): never in
 // it, and stopped near it (skipped without the owner's files). Found: 0.05 cm allowed at each step crept 0.8 cm in.
 #include "check.h"
@@ -12,7 +12,7 @@ TEST(board_solid_follows_the_real_board) {
     const std::string dir = "C:/Program Files (x86)/Steam/steamapps/common/Session/SessionGame/Binaries/Win64/Mods/SessionAnimLoader/clips/";
     auto read = [](const std::string& p, std::string& o) { FILE* f = std::fopen(p.c_str(), "rb"); if (!f) return false; char b[65536]; size_t k; while ((k = std::fread(b, 1, sizeof b, f)) > 0) o.append(b, k); std::fclose(f); return true; };
     std::string skel, text, fig, err, glb;
-    const char* name = "KickFlip_RGS_regular_7.sanim";
+    const char* name = "KickFlip_RGS_regular_6.sanim";
     if (!read(dir + "_skeleton.json", skel) || !read(dir + name, text)) return;
     {
         std::string here = __FILE__;
