@@ -137,6 +137,7 @@ private:
     void InspectorSelection();            // Inspector tabs: what is selected and its tool options
     void InspectorClip();
     void InspectorBoardFeet();   // v0.32: grind clips, knees with the feet kept on the board
+    void PutOnBoardButton();   // Clip settings: lowers the selected foot onto the deck
     int KneeBone(int side) const;   // v0.32: the calf bone, the knee handle of a grind
     void SelectKnee(int side);                 //   the clip (name, mode, parts, duration, who it plays for)
     void InspectorAdvanced();             //   Studio only: stances, feet, priority, blends, loop, drive

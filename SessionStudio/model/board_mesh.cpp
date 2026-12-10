@@ -302,13 +302,13 @@ int BoardSolidPoints(const FTr* cs, const PelvisRig& r, int s, float out[kBoardS
     return np;
 }
 
-float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b) {
+float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b, float grow) {
     float all[kBoardSolidPoints][3], rad[kBoardSolidPoints];
     const int np = BoardSolidPoints(cs, r, s, all, rad);
     const Quat qi = QInv(QNorm(b.q));
     float deepest = 0.f;
     for (int i = 0; i < np; i++) {
-        const float R = rad[i];
+        const float R = rad[i] + grow;
         const V l = Rot(qi, V{all[i][0] - b.p[0], all[i][1] - b.p[1], all[i][2] - b.p[2]});   // in the Flipper's frame
         // the deck: inside its outline (rounded ends) and between its bottom and the seat surface, both kicked
         const float end = l.x < 0.f ? -kDeckTailEnd : kDeckNoseEnd, ax = std::fabs(l.x), ay = std::fabs(l.y);
@@ -325,6 +325,28 @@ float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose
         }
     }
     return deepest;
+}
+
+SoleTop SoleOverDeckTop(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b) {
+    SoleTop out;
+    float all[kBoardSolidPoints][3], rad[kBoardSolidPoints];
+    if (BoardSolidPoints(cs, r, s, all, rad) < 7) return out;
+    const Quat q = QNorm(b.q), qi = QInv(q);
+    // the sole's normal toward the knee, as BoardSolidPoints and the seating take it
+    const FTr &F = cs[r.foot[s]], &K = cs[r.calf[s]];
+    V sN = Rot(TrQ(F), V{1, 0, 0});
+    if (Dot(sN, V{K.px - F.px, K.py - F.py, K.pz - F.pz}) < 0.f) sN = sN * -1.f;
+    out.facing = Dot(sN, Rot(q, V{0, 0, 1})) > std::cos(kSoleTopFacingDeg * kPi / 180.f);
+    for (int i = 0; i < 7; i++) {   // heel, ball, tip, ball edges, heel edges (BoardSolidPoints' order)
+        const V l = Rot(qi, V{all[i][0] - b.p[0], all[i][1] - b.p[1], all[i][2] - b.p[2]});
+        const float end = l.x < 0.f ? -kDeckTailEnd : kDeckNoseEnd, ax = std::fabs(l.x), ay = std::fabs(l.y);
+        const float flat = end - kDeckSolidHalfWidth;
+        const float edge = ax <= flat ? kDeckSolidHalfWidth - ay : kDeckSolidHalfWidth - std::sqrt((ax - flat) * (ax - flat) + ay * ay);
+        if (edge < 0.f) continue;
+        out.inside++;
+        out.gap = std::min(out.gap, l.z - (kDeckTopOverFlipper + kSoleOverDeck + DeckKick(l.x)));
+    }
+    return out;
 }
 
 void BoardSolidLines(const BoardPose& b, std::vector<float>& seg) {

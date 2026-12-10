@@ -771,7 +771,7 @@ void App::ViewPanel() {
             const bool riseMode = doc_.FeetRiseMode();
             const ImGuizmo::OPERATION rings = riseMode ? (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Y | ImGuizmo::ROTATE_Z) : (ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Z);
             if (ImGuizmo::Manipulate(view, proj, turn ? rings : ImGuizmo::TRANSLATE, turn ? ImGuizmo::LOCAL : ImGuizmo::WORLD, m)) {
-                if (!dragCheckpointed_) { doc_.Checkpoint(knee ? "knee" : turn ? "foot turn" : "foot"); dragCheckpointed_ = true; if (!knee && !turn) doc_.BoardKneeLockBegin(side, t_); }
+                if (!dragCheckpointed_) { doc_.Checkpoint(knee ? "knee" : turn ? "foot turn" : "foot"); dragCheckpointed_ = true; if (!knee && !turn) { doc_.BoardKneeLockBegin(side, t_); doc_.BoardTopHoldBegin(side, t_); } }
                 const float target[3] = {m[12], -m[13], m[14]};
                 bool ok = true;
                 if (knee) ok = doc_.BoardKneeToward(side, target, t_);
@@ -800,6 +800,7 @@ void App::ViewPanel() {
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2] && riseMode) {
                     // the vertical arrow: the whole foot up or down. 2026-12-10 (owner: the handles "react badly"): a free
                     // foot goes straight up as the arrow points (the rise alone follows the deck's up, sideways in a flip)
+                    doc_.BoardTopHoldEnd(side);   // 2026-12-10: the vertical arrow takes a foot off the deck's top
                     ok = doc_.BoardFootFree(side, t_) ? doc_.BoardFootTo(side, target, t_) : doc_.BoardFootRiseTo(side, target, t_);
                     char msg[80];
                     snprintf(msg, sizeof(msg), "foot height: %.1f cm from the game's foot%s%s", doc_.FeetAt(t_).rise[side], doc_.TakeBoardBlock() ? ", at the board" : "",
@@ -808,6 +809,8 @@ void App::ViewPanel() {
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2])
                     ok = doc_.BoardFootLiftTo(side, target, t_);   // the vertical arrow: heel up, or toes up going down
                 else ok = doc_.BoardFootTo(side, target, t_);     // the other arrows: slide on the deck
+                if (doc_.TakeTopLeft()) Status("the foot left the deck's top: it is free again");
+                else if (!knee && !turn && doc_.BoardTopHeld(side) && status_ != "sliding on the deck's top (Studio)") Status("sliding on the deck's top (Studio)");
                 if (!ok) Status("not possible here");
                 if (doc_.TakeKneeLimit()) Status("knee locked: the foot stays one shin from its knee (untick Lock knee to go further)");
                 if (doc_.TakeBoardBlock()) Status("the foot touches the board: it stops there");

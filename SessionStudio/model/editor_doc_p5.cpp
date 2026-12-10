@@ -4,6 +4,7 @@
 #include "ik.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace {
@@ -225,6 +226,132 @@ bool EditorDoc::BoardFootFree(int side, float t) const {
     return sw[side] >= 0.f && sw[side] < 0.5f;
 }
 
+// ------------------------------------------------------------------ 2026-12-10: a foot put on the deck's top by the user
+EditorDoc::FootContact EditorDoc::BoardFootContact(int side, float t) const {
+    if (!BoardFeetOn() || side < 0 || side > 1 || !rig_.Ok()) return FootContact::None;
+    BoardPose b;
+    if (!BoardAt(t, b)) return FootContact::None;
+    const BoardFeet w = FeetAt(t);
+    BoardPose deck;
+    if (w.autoSeat && DeckFor(t, deck)) {   // the game's sole seats it here: the mod lays it on the deck (BoardFootFree)
+        BoardFeet probe = w;
+        if (!probe.Side(side)) probe.slide[side][0] = 1e-3f;
+        float sw[2] = {-1.f, -1.f};
+        SeatWeightsAt(t, probe, sw);
+        if (sw[side] >= 0.5f) return FootContact::Seated;
+    }
+    std::vector<FTr> cs;
+    ComponentPose(t, cs, false);   // the pose as edited and shown
+    if ((int)cs.size() != BoneCount()) return FootContact::None;
+    if (SoleOnDeckTop(SoleOverDeckTop(cs.data(), rig_, side, b))) return FootContact::OnTop;
+    if (BoardPenetration(cs.data(), rig_, side, b, 0.5f) > 0.f) return FootContact::Touching;
+    return FootContact::Free;
+}
+
+bool EditorDoc::RiseOntoTop(int side, float t, const BoardFeet& w, float lo, float hi, float& rise, float* gapOut) const {
+    BoardPose b;
+    if (!rig_.Ok() || !BoardAt(t, b) || !(lo < hi)) return false;
+    rise = w.rise[side];
+    auto top = [&](float r) {
+        BoardFeet x = w;
+        x.rise[side] = r;
+        std::vector<FTr> cs;
+        ComponentPoseWithFeet(t, x, cs);
+        return (int)cs.size() == BoneCount() ? SoleOverDeckTop(cs.data(), rig_, side, b) : SoleTop{};
+    };
+    // walked from w's rise toward the surface in 1 cm steps (far down the leg's reach shortens the rise: the gap is not
+    // monotonic there, measured on Treflip_9), then halved between the two steps around it
+    // Going down, the gap may stop shrinking before the surface (measured on KickFlip_8 and Treflip_9): over the deck the
+    // mod never lowers a foot the game holds off it under the game's own sole (pelvis.cpp, ApplyBoardFeet: rise >= -gap),
+    // and the leg's reach stops it too. The rise is then the highest one at that floor, and the result says whether that
+    // floor is on the deck's top (SoleOnDeckTop); gapOut: the gap there
+    const float from = std::clamp(w.rise[side], lo, hi);
+    float a = from, ga = top(a).gap, prev = std::min(hi, from + 20.f);
+    if (gapOut) *gapOut = ga;
+    if (ga > 1e8f) return false;   // not over the deck
+    const float dir = ga > 0.f ? -1.f : 1.f, end = dir < 0.f ? lo : hi;
+    for (int i = 0; i < 200 && a != end; i++) {
+        float b = a + dir;
+        if ((b - end) * dir > 0.f) b = end;
+        const float gb = top(b).gap;
+        if (gb > 1e8f) return false;   // left the deck on the way
+        if ((ga > 0.f) != (gb > 0.f)) {
+            float over = ga > 0.f ? a : b, under = ga > 0.f ? b : a;
+            for (int k = 0; k < 16; k++) {
+                const float m = 0.5f * (over + under);
+                (top(m).gap > 0.f ? over : under) = m;
+            }
+            rise = over;
+            if (gapOut) *gapOut = top(over).gap;
+            return SoleOnDeckTop(top(over));
+        }
+        if (dir < 0.f && gb >= ga - 0.01f) {   // going down, no lower any more: the floor
+            if (gb > ga + 0.01f) rise = a;   // higher again (a sole point left the outline): the lowest seen
+            else {   // the highest rise at the floor (between the last step still going down and a)
+                float upper = prev, lower = a;
+                for (int k = 0; k < 16; k++) {
+                    const float m = 0.5f * (upper + lower);
+                    (top(m).gap > ga + 0.02f ? upper : lower) = m;
+                }
+                rise = upper;
+            }
+            const SoleTop at = top(rise);
+            if (gapOut) *gapOut = at.gap;
+            return SoleOnDeckTop(at);
+        }
+        prev = a;
+        a = b;
+        ga = gb;
+    }
+    return false;
+}
+
+bool EditorDoc::KeepOnTop(int side, float t, BoardFeet& w) {
+    if (side < 0 || side > 1 || !holdTop_[side]) return false;
+    float r;
+    const bool ok = RiseOntoTop(side, t, w, kFootRiseMin, kFootRiseMax, r);
+    if (!ok) { holdTop_[side] = false; topLeft_ = true; return false; }   // off the deck's top: free from here on
+    w.rise[side] = std::min(kFootRiseMax, std::ceil(r * 10.f) / 10.f);   // a tenth up: never into the deck
+    return true;
+}
+
+bool EditorDoc::BoardFootSetDown(int side, float t, const char** why) {
+    auto no = [&](const char* m) { if (why) *why = m; return false; };
+    if (why) *why = nullptr;
+    if (!BoardFeetOn() || side < 0 || side > 1 || !rig_.Ok()) return no("this clip has no feet on the board");
+    BoardPose b;
+    if (!BoardAt(t, b)) return no("no board is recorded at this instant");
+    if (BoardFootContact(side, t) == FootContact::Seated) {   // the mod lays it on the deck: its rise down to the surface
+        std::vector<FTr> cs;
+        ComponentPose(t, cs, false);
+        BoardPose deck;
+        float up[3] = {0.f, 0.f, 1.f};
+        if (DeckFor(t, deck)) QRotVec(deck.q, up[0], up[1], up[2]);
+        const FTr& A = cs[rig_.foot[side]];
+        const float down[3] = {A.px - up[0] * 200.f, A.py - up[1] * 200.f, A.pz - up[2] * 200.f};
+        return BoardFootRiseTo(side, down, t) || no("this foot cannot be lowered here");
+    }
+    std::vector<FTr> cs;
+    ComponentPose(t, cs, false);
+    if ((int)cs.size() != BoneCount()) return no("no pose here");
+    const SoleTop now = SoleOverDeckTop(cs.data(), rig_, side, b);
+    if (now.inside < 2) return no("the foot is not over the deck: bring it over the board first");
+    if (!now.facing) return no("the sole does not face the deck's top: turn the foot (rings) first");
+    BoardFeet w = FeetAt(t);
+    float r = w.rise[side], gap = 1e9f;
+    const bool ok = RiseOntoTop(side, t, w, kFootRiseMin, kFootRiseMax, r, &gap);
+    if (!ok && !(gap < 1e8f && gap < now.gap - 0.05f)) return no("this foot cannot be lowered any closer to the deck here");
+    w.rise[side] = std::min(kFootRiseMax, std::ceil(r * 10.f) / 10.f);
+    StoreFeet(side, t, w);
+    if (!ok) {   // lowered as far as the mod lets it: said, with what is left
+        char msg[200];
+        snprintf(msg, sizeof msg, "lowered as far as it goes: %.1f cm over the deck's top (the mod stops a lowered foot at the game's own sole over the deck, or the leg's reach)", gap);
+        setDownWhy_ = msg;
+        if (why) *why = setDownWhy_.c_str();
+    } else if (BoardFootContact(side, t) != FootContact::OnTop && why) *why = "the board stopped the foot on the way (edge, truck or wheel)";
+    return true;   // something was stored
+}
+
 bool EditorDoc::BoardSlideTo(int side, const float target[3], float t) {
     BoardFeet w = FeetAt(t);
     BoardFeet base = w;
@@ -357,6 +484,7 @@ bool EditorDoc::BoardSlideTo(int side, const float target[3], float t) {
                     footAtLimit_ = true;
                 }
             }
+            KeepOnTop(side, t, w);   // 2026-12-10: a gesture begun on the deck's top slides on it
             StoreFeet(side, t, w);
             return true;
         }
@@ -438,6 +566,7 @@ bool EditorDoc::BoardSlideTo(int side, const float target[3], float t) {
     }
     w.slide[side][0] = Tenth(sl[0]);
     w.slide[side][1] = Tenth(sl[1]);
+    if (!dk) KeepOnTop(side, t, w);
     StoreFeet(side, t, w);
     return true;
 }

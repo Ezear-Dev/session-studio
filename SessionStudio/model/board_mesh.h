@@ -76,7 +76,23 @@ constexpr float kDeckBottomOverFlipper = 2.2f, kDeckTailEnd = -40.1f, kDeckNoseE
 constexpr float kTruckZoneIn = 17.f, kTruckZoneOut = 27.f, kWheelBottom = -5.5f;
 // the shin as balls of this radius (body.glb's trouser leg: 7.2 to 7.7 cm on average round the shin bone, up to 10)
 constexpr float kShinRadius = 7.f;
-float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b);
+// grow: every test point counted this much bigger (cm): > 0 says "touching or within grow of it" (BoardFootContact)
+float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b, float grow = 0.f);
+// 2026-12-10 (owner: "put a foot on the board, slide it on it, take it off", measured on the pose being EDITED, never
+// on the game's foot): the edited sole against the TOP of the deck, the surface the mod seats feet on (board.h:
+// kDeckTopOverFlipper + DeckKick along the deck, the sole kSoleOverDeck over it; not board.glb's slightly concave grip,
+// so a foot put there in the Studio is where a seated foot would be). Tested on the sole's 7 points of BoardSolidPoints
+// (heel, ball, tip, both edges under ball and heel), at the toe bone's level as the seating measures them.
+struct SoleTop {
+    bool facing = false;   // the sole (its normal toward the knee) within kSoleTopFacingDeg of the deck's up
+    int inside = 0;        // sole points inside the deck's outline (BoardPenetration's)
+    float gap = 1e9f;      // the lowest of those points over the surface, cm (< 0: under it); 1e9 when none is inside
+};
+SoleTop SoleOverDeckTop(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b);
+// "on the deck's top": facing it, at least two sole points over it, the lowest within kSoleTopTouch of the surface
+// (the board collider stops a free foot 0.1-0.8 cm short of it). Estimates, to be set on the owner's clips
+constexpr float kSoleTopFacingDeg = 45.f, kSoleTopTouch = 1.f;
+inline bool SoleOnDeckTop(const SoleTop& x) { return x.facing && x.inside >= 2 && x.gap > -kSoleTopTouch && x.gap < kSoleTopTouch; }
 // the points BoardPenetration tests (component space) and each one's radius (0: a point of the shoe); returns how many
 constexpr int kBoardSolidPoints = 14;
 int BoardSolidPoints(const FTr* cs, const PelvisRig& r, int s, float out[kBoardSolidPoints][3], float radius[kBoardSolidPoints]);

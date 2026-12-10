@@ -117,6 +117,20 @@ void App::InspectorSelection() {
             if (changed) doc_.BoardKneeSet(side, knee, t_);
             if (doc_.TakeBoardBlock()) Status("the foot touches the board: it stops there");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Turns the knee around the hip -> foot axis; the foot stays on the board.\n+ moves the knee away from the other leg.");
+            // 2026-12-10 (owner): this foot against the deck, measured on the pose being edited (never on the clip's kind)
+            using FC = EditorDoc::FootContact;
+            const FC fc = doc_.BoardFootContact(side, t_);
+            if (fc != FC::None) {
+                const char* lab = fc == FC::Seated ? "seated by the game here (follows the deck in game)"
+                                : fc == FC::OnTop ? "on the deck's top (Studio)"
+                                : fc == FC::Touching ? "touching the board (edge, underside, truck or wheel)" : "free";
+                ImGui::TextDisabled("foot: %s", lab);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Measured on the pose you are editing, against the recorded board.\n"
+                    "On the deck's top: drag it with the flat arrows to slide it on the deck, the up arrow takes it off.\n"
+                    "In game the mod moves the foot from the game's own foot and has no collision: a foot you put on\n"
+                    "the deck here, while the game does not seat it, may float over or sink into the board in game.\n"
+                    "The contact is exact at your keys only; between them the foot follows the curve.");
+            }
         } else if (!legSel && doc_.IkChain(sel_, iu, ifo, ih)) {   // 2026-12-10: legs are never pulled by IK any more
             const bool sliderOff = handle == IkJoint::Mid && !keepInPlace_;
             if (sliderOff) ImGui::BeginDisabled();
@@ -231,6 +245,36 @@ void App::InspectorSelection() {
     }
 }
 
+// 2026-12-10 (owner: the button belongs in Clip settings): acts on the foot selected in the view, at the playhead. An
+// action, not a clip setting: nothing is saved beyond the foot's own values (Ctrl+Z takes it back). Greyed where the
+// selection card greys the foot (locked instant or landing, legs given back, held pose playing)
+void App::PutOnBoardButton() {
+    if (sel_ < 0 || sel_ >= doc_.BoneCount() || !doc_.BoardLeg(sel_)) {
+        ImGui::TextDisabled("%s", "Pick a foot to put it on the board.");
+        return;
+    }
+    const int side = doc_.LegSide(sel_);
+    if (doc_.BoardFootContact(side, t_) == EditorDoc::FootContact::None) {
+        ImGui::TextDisabled("%s", "No board is recorded at this instant.");
+        return;
+    }
+    const bool off = LandingLockedHere() || doc_.LockedAt(doc_.KeyTime(t_)) || doc_.LegFrozenAt(sel_, t_) || (playing_ && doc_.HeldTrickPose());
+    ImGui::BeginDisabled(off);
+    const EditorDoc::State before = doc_.SaveState();
+    if (ImGui::SmallButton("Put on the board")) {
+        const char* why = nullptr;
+        if (doc_.HasPending()) Status("set or discard the pending change first (K)");
+        else if (doc_.BoardFootSetDown(side, t_, &why)) {
+            doc_.CheckpointState(before, "put the foot on the board");
+            Status(why ? why : "the sole is on the deck's top (Studio; in game the foot follows the game's foot)");
+        } else Status(why ? why : "not possible here");
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Lowers this foot onto the top of the deck under it (its turn is kept). Ctrl+Z undoes it.\nThe foot must be over the deck with its sole facing the deck.");
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", side == 0 ? "left foot" : "right foot");
+}
+
 // v0.32: the feet of a clip on the board. 2026-12-10: every board kind follows the game's feet (FeetFollowGame): the
 // card only explains it; the "Feet snap the board" switch and free feet are gone
 void App::InspectorBoardFeet() {
@@ -257,6 +301,7 @@ void App::InspectorBoardFeet() {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Replaces the leg keys by moves from the game's own feet that give the same pose,\nso the feet follow the board in game. Save the clip to keep it.\nOn flips the pose may be out of reach of those moves: the message says how far a foot ended up.\nUntil then the clip plays as before in game.");
     }
+    PutOnBoardButton();
     bool changed = HasBoardFeet(doc_.clip());
     for (auto& tr : doc_.clip().tracks) changed = changed || IsLegBone(tr.bone);
     if (changed && ImGui::SmallButton("Back to the game's feet")) doc_.ResetFeet();

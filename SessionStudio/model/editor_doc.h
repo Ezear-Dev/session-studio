@@ -87,7 +87,24 @@ public:
     bool TakeBoardBlock() { const bool b = blockedByBoard_; blockedByBoard_ = false; return b; }   // a foot stopped at the board
     bool TakeFootLimit() { const bool b = footAtLimit_; footAtLimit_ = false; return b; }   // a dragged foot stopped at its rise / slide limit
     bool TakeKneeLimit() { const bool b = kneeLimited_; kneeLimited_ = false; return b; }   // the foot could not go there
-    void BoardKneeLockEnd() { lockSet_[0] = lockSet_[1] = false; }
+    void BoardKneeLockEnd() { lockSet_[0] = lockSet_[1] = false; holdTop_[0] = holdTop_[1] = false; }
+    // 2026-12-10 (owner: put a foot on the board, slide it on it, take it off; per foot, from the pose being edited, never
+    // from the clip's kind). Studio only: the clip stores the same values as any foot move; in game the mod plays them
+    // from the game's foot (no collision there), so a contact made here is not guaranteed in game.
+    enum class FootContact { None, Free, Touching, OnTop, Seated };
+    // Seated: the game's sole seats this foot here (the mod lays it on the deck). Else, measured on the EDITED pose against
+    // the recorded board: OnTop (SoleOnDeckTop), Touching (edge, underside, truck or wheel: within 0.5 cm), Free
+    FootContact BoardFootContact(int side, float t) const;
+    // "Put on the board": lowers the foot along the deck's up until its sole is on the deck's top (its turn kept). A seated
+    // foot: down to the deck (its rise). false + why when it cannot (not over the deck, sole not facing it, out of reach).
+    // The caller takes the undo checkpoint
+    bool BoardFootSetDown(int side, float t, const char** why = nullptr);
+    // a slide gesture that starts with the sole on the deck's top keeps it there (the rise re-solved each step), until the
+    // gesture ends (BoardKneeLockEnd), the vertical arrow takes it off (BoardTopHoldEnd) or the sole leaves the deck
+    void BoardTopHoldBegin(int side, float t) { if (side >= 0 && side < 2) holdTop_[side] = BoardFootContact(side, t) == FootContact::OnTop; }
+    void BoardTopHoldEnd(int side) { if (side >= 0 && side < 2) holdTop_[side] = false; }
+    bool BoardTopHeld(int side) const { return side >= 0 && side < 2 && holdTop_[side]; }
+    bool TakeTopLeft() { const bool b = topLeft_; topLeft_ = false; return b; }   // a held foot left the deck's top
     void BoardKneeLockBegin(int side, float t);   // a board handle's gesture starts: remember where the knee is
     bool IsTrickClip() const { return (clip_.states & ST_Trick) != 0; }
     // 2026-11-25 landing sync: a landing clip (state Landing; named = the landing of one trick, edited over that
@@ -454,6 +471,16 @@ private:
     bool kneeLimited_ = false;
     mutable bool blockedByBoard_ = false;
     bool footAtLimit_ = false;
+    bool holdTop_[2] = {false, false};   // BoardTopHoldBegin
+    bool topLeft_ = false;
+    // the rise that keeps the sole on the deck's top with w's other values (holdTop_); false (and the hold ends) when the
+    // sole is not over the deck's top any more or the leg cannot reach it
+    bool KeepOnTop(int side, float t, BoardFeet& w);
+    // the rise in [lo, hi] nearest w's whose edited sole is on the deck's top (gap 0), or the highest one at the lowest
+    // the foot can go (the mod's floor over the deck, the leg's reach); true when that is on the top (SoleOnDeckTop).
+    // rise: unchanged when the sole is not over the deck; gapOut: the gap at rise
+    bool RiseOntoTop(int side, float t, const BoardFeet& w, float lo, float hi, float& rise, float* gapOut = nullptr) const;
+    std::string setDownWhy_;   // BoardFootSetDown's message when it could not reach the top
     bool seedFeet_ = true;   // a foot's first key also keys SeedTimes (off for the leg key conversion)
 
     SkeletonFile skel_;
