@@ -266,11 +266,11 @@ void App::PutOnBoardButton() {
         if (doc_.HasPending()) Status("set or discard the pending change first (K)");
         else if (doc_.BoardFootSetDown(side, t_, &why)) {
             doc_.CheckpointState(before, "put the foot on the board");
-            Status(why ? why : "the sole is on the deck's top (Studio; in game the foot follows the game's foot)");
+            Status(why ? why : "the sole is flat on the deck (Studio; in game the foot follows the game's foot)");
         } else Status(why ? why : "not possible here");
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Lowers this foot onto the top of the deck under it (its turn is kept). Ctrl+Z undoes it.\nThe foot must be over the deck with its sole facing the deck.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Lays this foot's sole flat on the top of the deck under it, the toes pointing where they did as far as the foot's\nsettings allow. Ctrl+Z undoes it. The foot must be over the deck, its sole not facing away from it.\nStudio preview: in game the mod plays the foot from the game's own foot, with no collision.");
     ImGui::SameLine();
     ImGui::TextDisabled("%s", side == 0 ? "left foot" : "right foot");
 }

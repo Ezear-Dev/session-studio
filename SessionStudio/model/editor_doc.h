@@ -43,6 +43,14 @@ bool LandingCoversAllVariants(const Clip& trick, const std::vector<const Clip*>&
 // Spine (2026-12-06): the back (Spine1-3, the neck base is pulled) or the neck and head (the head is pulled)
 enum class IkJoint { None, End, Mid, Root, Spine };
 
+// 2026-12-10 (owner: "the rings follow the tilt of the sole"): one square frame for the rings of a foot, taken from the
+// sole as SHOWN (after turn, roll and lift). ring (component space): X = the sole's normal, Z = the shoe's length
+// (ankle -> toe flattened on the sole), Y = Z x X. cs: the pose shown; game: the same instant without the foot moves,
+// which says which way the foot bone's X points (turnSign: +1 up out of the sole, -1 into it; it differs between feet,
+// and a turn value turns about that bone axis). From the game's foot, never the edited one: rolled near 90 deg the
+// edited sole's side is not decided (pelvis.cpp, SoleSignScope). false: no toe bone, or the shoe along its own normal
+bool FootRingFrame(const FTr* cs, const FTr* game, const PelvisRig& r, int side, Quat& ring, float& turnSign);
+
 class EditorDoc {
 public:
     // chargement
@@ -95,9 +103,10 @@ public:
     // Seated: the game's sole seats this foot here (the mod lays it on the deck). Else, measured on the EDITED pose against
     // the recorded board: OnTop (SoleOnDeckTop), Touching (edge, underside, truck or wheel: within 0.5 cm), Free
     FootContact BoardFootContact(int side, float t) const;
-    // "Put on the board": lowers the foot along the deck's up until its sole is on the deck's top (its turn kept). A seated
-    // foot: down to the deck (its rise). false + why when it cannot (not over the deck, sole not facing it, out of reach).
-    // The caller takes the undo checkpoint
+    // "Put on the board": turns the foot so its sole is parallel to the deck's surface there (toe heading kept as nearly
+    // as its turn, roll and heel / toes values allow) and lowers it onto it; nothing else moves. true when something was
+    // stored, why then saying what is left (not flat, still over the deck); false + why when nothing changed (not over
+    // the deck, sole facing away). The caller takes the undo checkpoint
     bool BoardFootSetDown(int side, float t, const char** why = nullptr);
     // a slide gesture that starts with the sole on the deck's top keeps it there (the rise re-solved each step), until the
     // gesture ends (BoardKneeLockEnd), the vertical arrow takes it off (BoardTopHoldEnd) or the sole leaves the deck
@@ -120,6 +129,8 @@ public:
     void SeatWeightsFor(float t, const BoardFeet& f, float w[2]) const { SeatWeightsAt(t, f, w); }   // the preview's seat weights (tests)
     bool BoardLeg(int bone) const;   // a leg bone of a clip on the board: moved by the board handles
     bool BoardFootRollAxis(int side, float t, float axis[3]) const;
+    // the rings' frame of a foot at t (FootRingFrame on the pose shown and the game's own pose)
+    bool BoardFootRingFrame(int side, float t, Quat& ring, float& turnSign) const;
     void BoardFootRollBy(int side, float deg, float t = 0.f);
     // held pose (play.hold): one pose (the keys at t = 0) applied all the time over the game's own animation; the
     // timeline only scrubs the original animation to preview it. Not for one-shot clips (tricks, landing).

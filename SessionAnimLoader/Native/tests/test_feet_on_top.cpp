@@ -125,7 +125,12 @@ TEST(foot_put_on_the_deck_slides_on_its_top_and_comes_off) {
             const float gap0 = TopOf(e, sp.t, sp.s).gap;
             const char* why = nullptr;
             const bool putOk = e.BoardFootSetDown(sp.s, sp.t, &why);
-            CHECK(putOk);
+            if (!putOk) {   // 2026-12-10: refused rather than left higher over the deck: nothing may have changed
+                CHECK(why && std::string(why).rfind("nothing changed", 0) == 0);
+                CHECK(std::fabs(TopOf(e, sp.t, sp.s).gap - gap0) < 0.001f);
+                floor++;
+                continue;
+            }
             const SoleTop put = TopOf(e, sp.t, sp.s);
             CHECK(Depth(e, sp.t, sp.s) < 0.3f);
             if (!why) {

@@ -315,40 +315,177 @@ bool EditorDoc::KeepOnTop(int side, float t, BoardFeet& w) {
     return true;
 }
 
+// 2026-12-10 (owner: "Put on the board must lay the sole flat on the deck"): the foot's turn, roll and heel / toes are
+// solved (Studio's own preview, the mod's math) so the sole is parallel to the deck's surface where it stands, the toes
+// pointing where they did as nearly as that allows; then the foot is lowered onto it. Only these values and the rise
+// change, so the rest of the body does not move. The clip stores nothing new
 bool EditorDoc::BoardFootSetDown(int side, float t, const char** why) {
     auto no = [&](const char* m) { if (why) *why = m; return false; };
     if (why) *why = nullptr;
     if (!BoardFeetOn() || side < 0 || side > 1 || !rig_.Ok()) return no("this clip has no feet on the board");
     BoardPose b;
     if (!BoardAt(t, b)) return no("no board is recorded at this instant");
-    if (BoardFootContact(side, t) == FootContact::Seated) {   // the mod lays it on the deck: its rise down to the surface
-        std::vector<FTr> cs;
-        ComponentPose(t, cs, false);
-        BoardPose deck;
-        float up[3] = {0.f, 0.f, 1.f};
-        if (DeckFor(t, deck)) QRotVec(deck.q, up[0], up[1], up[2]);
-        const FTr& A = cs[rig_.foot[side]];
-        const float down[3] = {A.px - up[0] * 200.f, A.py - up[1] * 200.f, A.pz - up[2] * 200.f};
-        return BoardFootRiseTo(side, down, t) || no("this foot cannot be lowered here");
-    }
-    std::vector<FTr> cs;
+    std::vector<FTr> cs, game;
     ComponentPose(t, cs, false);
-    if ((int)cs.size() != BoneCount()) return no("no pose here");
-    const SoleTop now = SoleOverDeckTop(cs.data(), rig_, side, b);
-    if (now.inside < 2) return no("the foot is not over the deck: bring it over the board first");
-    if (!now.facing) return no("the sole does not face the deck's top: turn the foot (rings) first");
-    BoardFeet w = FeetAt(t);
-    float r = w.rise[side], gap = 1e9f;
-    const bool ok = RiseOntoTop(side, t, w, kFootRiseMin, kFootRiseMax, r, &gap);
-    if (!ok && !(gap < 1e8f && gap < now.gap - 0.05f)) return no("this foot cannot be lowered any closer to the deck here");
-    w.rise[side] = std::min(kFootRiseMax, std::ceil(r * 10.f) / 10.f);
-    StoreFeet(side, t, w);
-    if (!ok) {   // lowered as far as the mod lets it: said, with what is left
-        char msg[200];
-        snprintf(msg, sizeof msg, "lowered as far as it goes: %.1f cm over the deck's top (the mod stops a lowered foot at the game's own sole over the deck, or the leg's reach)", gap);
-        setDownWhy_ = msg;
+    const bool noFeet = noFeet_;
+    noFeet_ = true;
+    ComponentPose(t, game, false);
+    noFeet_ = noFeet;
+    if ((int)cs.size() != BoneCount() || (int)game.size() != BoneCount()) return no("no pose here");
+    const SoleTop start = SoleOverDeckTop(cs.data(), rig_, side, b);
+    if (start.inside < 2) return no("the foot is not over the deck: bring it over the board first");
+    auto dot = [](const float a[3], const float c[3]) { return a[0] * c[0] + a[1] * c[1] + a[2] * c[2]; };
+    auto cross = [](const float a[3], const float c[3], float o[3]) {
+        o[0] = a[1] * c[2] - a[2] * c[1]; o[1] = a[2] * c[0] - a[0] * c[2]; o[2] = a[0] * c[1] - a[1] * c[0];
+    };
+    auto soleOf = [&](const std::vector<FTr>& p, float n[3], float f[3]) {   // the sole's normal and the shoe's length
+        Quat ring;
+        float sign;
+        if (!FootRingFrame(p.data(), game.data(), rig_, side, ring, sign)) return false;
+        n[0] = 1.f; n[1] = n[2] = 0.f; f[0] = f[1] = 0.f; f[2] = 1.f;
+        QRotVec(ring, n[0], n[1], n[2]);
+        QRotVec(ring, f[0], f[1], f[2]);
+        return true;
+    };
+    float n0[3], f0[3];
+    if (!soleOf(cs, n0, f0)) return no("this skeleton has no toe bone to find the sole with");
+    float deckUp[3] = {0.f, 0.f, 1.f}, deckX[3] = {1.f, 0.f, 0.f};
+    QRotVec(b.q, deckUp[0], deckUp[1], deckUp[2]);
+    QRotVec(b.q, deckX[0], deckX[1], deckX[2]);
+    if (dot(n0, deckUp) < 0.f) return no("the sole faces away from the deck's top: turn the foot (rings) first");
+    // the deck's surface where the middle of the sole is (it bends up at the tail and the nose), and the toes' heading
+    // on it. Taken again from the pose found: turning and lowering the foot moves its sole along a curved end
+    float nT[3], fT[3];
+    auto aim = [&](const std::vector<FTr>& pose) {
+        float pts[kBoardSolidPoints][3], rad[kBoardSolidPoints];
+        BoardSolidPoints(pose.data(), rig_, side, pts, rad);
+        float mid[3];
+        for (int k = 0; k < 3; k++) mid[k] = 0.5f * (pts[0][k] + pts[2][k]) - b.p[k];
+        const float slope = DeckKickSlope(dot(mid, deckX));
+        for (int k = 0; k < 3; k++) nT[k] = (deckUp[k] - slope * deckX[k]) / std::sqrt(1.f + slope * slope);
+        for (int k = 0; k < 3; k++) fT[k] = f0[k] - dot(f0, nT) * nT[k];
+        const float l = std::sqrt(dot(fT, fT));
+        if (l < 0.2f) return false;
+        for (float& v : fT) v /= l;
+        return true;
+    };
+    if (!aim(cs)) return no("the toes point straight into the deck: turn the foot (rings) first");
+    const float depth0 = BoardPenetration(cs.data(), rig_, side, b);
+
+    // from here on only trial poses: they all use the seat weights of a PLACED foot at t (SeatWeightsAt keeps them)
+    const BoardFeet w0 = FeetAt(t);
+    BoardFeet probe = w0;
+    if (!probe.Side(side)) probe.slide[side][0] = 1e-3f;
+    float seat[2] = {-1.f, -1.f};
+    SeatWeightsAt(t, probe, seat);
+    const float rollMax = seat[side] >= 0.5f ? kFootRollMax : kFootRollFreeMax;
+    const float lo[3] = {-kFootTurnMax, -rollMax, -kTipLiftMax}, hi[3] = {kFootTurnMax, rollMax, kHeelLiftMax};   // turn, roll, lift
+    std::vector<FTr> p;
+    // what is left: the sole's tilt (3, radians) and, weighing a fifth, the toes' heading: flat comes first
+    auto miss = [&](const float v[3], float e[4]) {
+        BoardFeet x = probe;
+        x.turn[side] = v[0]; x.roll[side] = v[1]; x.lift[side] = v[2];
+        ComponentPoseWithFeet(t, x, p);
+        float n[3], f[3], c[3];
+        if (!soleOf(p, n, f)) { e[0] = e[1] = e[2] = e[3] = 10.f; return 400.f; }
+        cross(n, nT, c);
+        const float l = std::sqrt(dot(c, c)), ang = std::atan2(l, dot(n, nT));
+        for (int k = 0; k < 3; k++) e[k] = l > 1e-6f ? c[k] / l * ang : 0.f;
+        float fp[3];
+        for (int k = 0; k < 3; k++) fp[k] = f[k] - dot(f, nT) * nT[k];
+        cross(fp, fT, c);
+        e[3] = 0.2f * std::atan2(dot(c, nT), dot(fp, fT));
+        return e[0] * e[0] + e[1] * e[1] + e[2] * e[2] + e[3] * e[3];
+    };
+    const float starts[3][3] = {{w0.turn[side], w0.roll[side], w0.lift[side]}, {w0.turn[side], 0.f, 0.f}, {0.f, 0.f, 0.f}};
+    BoardFeet w = w0;
+    float best[3] = {w0.turn[side], w0.roll[side], w0.lift[side]}, gap = 1e9f;
+    for (int pass = 0; pass < 4; pass++) {
+    float bestCost = 1e9f;
+    for (const auto& from : starts) {
+        float v[3], e[4], damp = 1e-6f;
+        for (int k = 0; k < 3; k++) v[k] = std::clamp(from[k], lo[k], hi[k]);
+        float cost = miss(v, e);
+        for (int it = 0; it < 30 && cost > 1e-7f && damp < 1.f; it++) {
+            float J[4][3];
+            for (int k = 0; k < 3; k++) {
+                const float h = v[k] + 1.f > hi[k] ? -1.f : 1.f;
+                float u[3] = {v[0], v[1], v[2]}, eh[4];
+                u[k] += h;
+                miss(u, eh);
+                for (int c = 0; c < 4; c++) J[c][k] = (eh[c] - e[c]) / h;
+            }
+            float M[3][3] = {}, r[3] = {}, x[3] = {};
+            for (int i = 0; i < 3; i++) {
+                for (int j = 0; j < 3; j++) for (int c = 0; c < 4; c++) M[i][j] += J[c][i] * J[c][j];
+                M[i][i] += damp;
+                for (int c = 0; c < 4; c++) r[i] -= J[c][i] * e[c];
+            }
+            for (int i = 0; i < 3; i++) for (int j = i + 1; j < 3; j++) {
+                const float m = M[j][i] / M[i][i];
+                for (int k = i; k < 3; k++) M[j][k] -= m * M[i][k];
+                r[j] -= m * r[i];
+            }
+            for (int i = 2; i >= 0; i--) {
+                float s = r[i];
+                for (int k = i + 1; k < 3; k++) s -= M[i][k] * x[k];
+                x[i] = s / M[i][i];
+            }
+            float u[3], eu[4];
+            for (int k = 0; k < 3; k++) u[k] = std::clamp(v[k] + std::clamp(x[k], -30.f, 30.f), lo[k], hi[k]);
+            const float cu = miss(u, eu);
+            if (cu < cost) {
+                for (int k = 0; k < 3; k++) v[k] = u[k];
+                for (int c = 0; c < 4; c++) e[c] = eu[c];
+                cost = cu;
+                damp = std::max(1e-8f, damp * 0.3f);
+            } else damp *= 10.f;
+        }
+        if (cost < bestCost - 1e-6f) { bestCost = cost; for (int k = 0; k < 3; k++) best[k] = v[k]; }
+    }
+    w = w0;
+    w.turn[side] = Tenth(best[0]); w.roll[side] = Tenth(best[1]); w.lift[side] = Tenth(best[2]);
+    if (!w.Side(side)) w.slide[side][0] = 0.1f;   // placed even with every value at zero: an unplaced foot is the game's
+    float rise = w.rise[side];
+    gap = 1e9f;
+    RiseOntoTop(side, t, w, kFootRiseMin, kFootRiseMax, rise, &gap);
+    if (!(gap < 1e8f)) return no("laid flat, the sole would be off the deck: bring the foot further over the board");
+    w.rise[side] = std::min(kFootRiseMax, std::ceil(rise * 10.f) / 10.f);
+    ComponentPoseWithFeet(t, w, p);
+    const float was[3] = {nT[0], nT[1], nT[2]};
+    if (!aim(p) || dot(was, nT) > 0.99996f) break;   // under half a degree: the surface under the sole is the one aimed at
+    }
+    if (BoardPenetration(p.data(), rig_, side, b) > std::max(0.3f, depth0)) return no("laid flat here, the shoe or shin would go into the board: move the foot first");
+    // never farther over the deck than it was: laid flat, a shoe turns about its ankle, and the mod may not let it come
+    // down again (a free foot over the deck stays over the game's own sole). Then nothing is changed
+    const float end = SoleOverDeckTop(p.data(), rig_, side, b).gap, higher = end - std::max(start.gap, 0.f);
+    if (end >= kSoleTopTouch && higher > 0.05f) {
+        char text[240];
+        snprintf(text, sizeof text, "nothing changed: laid flat, this foot would end %.1f cm higher over the deck than now (the mod does not let it come down there; before the landing a free foot stays over the game's own sole)", higher);
+        setDownWhy_ = text;
         if (why) *why = setDownWhy_.c_str();
-    } else if (BoardFootContact(side, t) != FootContact::OnTop && why) *why = "the board stopped the foot on the way (edge, truck or wheel)";
+        return false;
+    }
+    {
+        const bool collide = footCollide;   // the final pose is checked above; the way to it is not a drag
+        footCollide = false;
+        StoreFeet(side, t, w);
+        footCollide = collide;
+    }
+    ComponentPose(t, p, false);
+    float n1[3], f1[3];
+    const float tilt = soleOf(p, n1, f1) ? std::acos(std::clamp(dot(n1, nT), -1.f, 1.f)) * 57.29578f : 0.f;
+    const float over = SoleOverDeckTop(p.data(), rig_, side, b).gap;
+    char msg[240] = "";
+    if (over < 1e8f && over >= kSoleTopTouch)
+        snprintf(msg, sizeof msg, "lowered as far as it goes: %.1f cm over the deck's top, %.0f deg from flat (the mod stops a lowered foot at the game's own sole over the deck, or the leg's reach)", over, tilt);
+    else if (tilt > 2.f)
+        snprintf(msg, sizeof msg, "as flat as this foot's values allow: %.0f deg from the deck (limits of turn, heel / toes and roll)", tilt);
+    else {
+        const FootContact now = BoardFootContact(side, t);
+        if (now != FootContact::OnTop && now != FootContact::Seated) snprintf(msg, sizeof msg, "the sole is flat, at the deck's edge: check it");
+    }
+    if (msg[0]) { setDownWhy_ = msg; if (why) *why = setDownWhy_.c_str(); }
     return true;   // something was stored
 }
 
@@ -1152,6 +1289,43 @@ bool EditorDoc::BoardFootRollAxis(int side, float t, float axis[3]) const {
     if (l < 1.f) return false;
     for (int k = 0; k < 3; k++) axis[k] /= l;
     return true;
+}
+
+bool FootRingFrame(const FTr* cs, const FTr* game, const PelvisRig& r, int side, Quat& ring, float& turnSign) {
+    if (!cs || !game || !r.Ok() || side < 0 || side > 1 || r.toe[side] < 0) return false;
+    const FTr &F = cs[r.foot[side]], &T = cs[r.toe[side]], &Fg = game[r.foot[side]], &Kg = game[r.calf[side]];
+    float x[3] = {1.f, 0.f, 0.f};
+    QRotVec(Quat{Fg.qx, Fg.qy, Fg.qz, Fg.qw}, x[0], x[1], x[2]);
+    turnSign = x[0] * (Kg.px - Fg.px) + x[1] * (Kg.py - Fg.py) + x[2] * (Kg.pz - Fg.pz) < 0.f ? -1.f : 1.f;
+    float n[3] = {1.f, 0.f, 0.f};
+    QRotVec(Quat{F.qx, F.qy, F.qz, F.qw}, n[0], n[1], n[2]);
+    for (float& v : n) v *= turnSign;
+    float f[3] = {T.px - F.px, T.py - F.py, T.pz - F.pz};
+    const float d = f[0] * n[0] + f[1] * n[1] + f[2] * n[2];
+    for (int k = 0; k < 3; k++) f[k] -= d * n[k];
+    const float l = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    if (l < 1.f) return false;
+    for (float& v : f) v /= l;
+    const float ex[3] = {1.f, 0.f, 0.f};
+    const Quat toN = ShortestArc(ex, n);   // X on the normal, then about it until Z lies along the shoe
+    float z[3] = {0.f, 0.f, 1.f};
+    QRotVec(toN, z[0], z[1], z[2]);
+    const float s = n[0] * (z[1] * f[2] - z[2] * f[1]) + n[1] * (z[2] * f[0] - z[0] * f[2]) + n[2] * (z[0] * f[1] - z[1] * f[0]);
+    const float c = z[0] * f[0] + z[1] * f[1] + z[2] * f[2];
+    ring = QNorm(QMul(AxisAngleDeg(n, std::atan2(s, c) * 57.29578f), toN));
+    return true;
+}
+
+bool EditorDoc::BoardFootRingFrame(int side, float t, Quat& ring, float& turnSign) const {
+    if (!BoardFeetOn() || side < 0 || side > 1 || !rig_.Ok()) return false;
+    std::vector<FTr> cs, game;
+    ComponentPose(t, cs, false);
+    const bool before = noFeet_;
+    noFeet_ = true;
+    ComponentPose(t, game, false);
+    noFeet_ = before;
+    if ((int)cs.size() != BoneCount() || (int)game.size() != BoneCount()) return false;
+    return FootRingFrame(cs.data(), game.data(), rig_, side, ring, turnSign);
 }
 
 void EditorDoc::BoardFootRollBy(int side, float deg, float t) {

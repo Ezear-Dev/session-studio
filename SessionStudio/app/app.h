@@ -238,6 +238,7 @@ private:
     bool ringPinned_ = false;
     Quat ringPinQ_ = QIdent;
     float ringPinPos_[3] = {}, ringPinTax_[3] = {}, ringPinRax_[3] = {};
+    float ringPinSign_ = 1.f;   // FootRingFrame's turnSign of the gesture
     OrbitCamera cam_;
     bool showFloor_ = false;           // redesign step 3 (user 2026-11-27): the floor at the game's height 0, View > Floor (ui.floor)
     float stageAspect_ = 16.f / 9.f;   // of the last frame (Reset frames the skater for it)

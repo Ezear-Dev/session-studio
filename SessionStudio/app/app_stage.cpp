@@ -249,7 +249,7 @@ void App::ToolInfo(std::string& what, std::string& tool, ImVec4& col) const {
     if (sel_ == doc_.PelvisBone()) { tool = pelvisTurn_ ? "Turn (the feet stay)" : "Move (the feet stay)"; col = theme::AccentHi; return; }
     if (doc_.BoardLeg(sel_)) {   // v0.32: a leg of a clip on the board: the board handles
         const bool knee = IsKneeBone(doc_.skeleton().names[sel_]);
-        tool = knee ? "Pull the knee (foot on the board)" : ikMode_ ? "Pull: slide the foot, vertical arrow = heel / toes" : "Turn the foot flat";
+        tool = knee ? "Pull the knee (foot on the board)" : ikMode_ ? "Pull: slide the foot, vertical arrow = up / down" : "Turn the foot flat";
         col = ImVec4(0.212f, 0.773f, 0.941f, 1.f);
         return;
     }
@@ -734,31 +734,24 @@ void App::ViewPanel() {
             cam_.View(view);
             cam_.Proj(aspect, proj);
             const bool turn = !knee && !ikMode_;
-            // 2026-12-05 (owner: the rings spun out of control): the turn ring is built on the turn axis itself (its X)
-            // and adds the step ImGuizmo made this frame, never an absolute rotation read back from the foot
+            // 2026-12-05 (owner: the rings spun out of control): the rings add the step ImGuizmo made this frame, never an
+            // absolute rotation read back from the foot. 2026-12-10: one square frame on the sole as shown (FootRingFrame):
+            // red (X) flat in the sole, green (Y) heel / toes, blue (Z) roll along the shoe
             FTr hm = dcs[joint];
             Quat ringQ = QIdent;
-            float tax[3];
+            float tax[3] = {0.f, 0.f, 0.f};
             float rax[3] = {0.f, 0.f, 0.f};
+            float turnSign = 1.f;
             if (turn && ringPinned_) {   // the gesture's own ring, unchanged until it ends
                 ringQ = ringPinQ_;
                 for (int k = 0; k < 3; k++) { tax[k] = ringPinTax_[k]; rax[k] = ringPinRax_[k]; }
+                turnSign = ringPinSign_;
                 const FTr r = Disp(FTr{ringQ.x, ringQ.y, ringQ.z, ringQ.w, ringPinPos_[0], ringPinPos_[1], ringPinPos_[2], 0, 1, 1, 1, 0});
                 hm = r;
-            } else if (turn && doc_.BoardFootTurnAxis(side, t_, tax)) {
-                const float x[3] = {1.f, 0.f, 0.f};
-                ringQ = ShortestArc(x, tax);
-                if (doc_.BoardFootRollAxis(side, t_, rax)) {   // the ring's Z along the shoe (square to the turn axis)
-                    const float d = rax[0] * tax[0] + rax[1] * tax[1] + rax[2] * tax[2];
-                    float z[3] = {0.f, 0.f, 1.f}, f[3] = {rax[0] - d * tax[0], rax[1] - d * tax[1], rax[2] - d * tax[2]};
-                    const float l = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
-                    if (l > 1e-3f) {
-                        for (float& v : f) v /= l;
-                        QRotVec(ringQ, z[0], z[1], z[2]);
-                        ringQ = QNorm(QMul(ShortestArc(z, f), ringQ));
-                        for (int k = 0; k < 3; k++) rax[k] = f[k];
-                    }
-                }
+            } else if (turn && doc_.BoardFootRingFrame(side, t_, ringQ, turnSign)) {
+                tax[0] = 1.f; rax[2] = 1.f;   // the sole's normal and the shoe's length
+                QRotVec(ringQ, tax[0], tax[1], tax[2]);
+                QRotVec(ringQ, rax[0], rax[1], rax[2]);
                 const FTr r = Disp(FTr{ringQ.x, ringQ.y, ringQ.z, ringQ.w, cs[joint].px, cs[joint].py, cs[joint].pz, 0, 1, 1, 1, 0});
                 hm.qx = r.qx; hm.qy = r.qy; hm.qz = r.qz; hm.qw = r.qw;
             }
@@ -779,7 +772,7 @@ void App::ViewPanel() {
                     Quat qd;
                     if (MatrixRotation(m, qd)) {
                         const Quat step = QNorm(QMul(UndispQ(qd), QInv(ringQ)));
-                        const float turnBy = TwistAboutDeg(step, tax);
+                        const float turnBy = turnSign * TwistAboutDeg(step, tax);   // the value turns about the foot bone's X
                         const float rollBy = TwistAboutDeg(step, rax);
                         // the ring's Y (rax x tax): a turn that takes the toes up is a toe lift (BoardFeet::lift < 0)
                         const float pax[3] = {rax[1] * tax[2] - rax[2] * tax[1], rax[2] * tax[0] - rax[0] * tax[2], rax[0] * tax[1] - rax[1] * tax[0]};
@@ -820,6 +813,7 @@ void App::ViewPanel() {
             if (usingGizmo && ringBuilt) {   // the first frame of a ring gesture: keep this ring until it ends
                 ringPinned_ = true;
                 ringPinQ_ = ringQ;
+                ringPinSign_ = turnSign;
                 for (int k = 0; k < 3; k++) { ringPinPos_[k] = ringAt[k]; ringPinTax_[k] = tax[k]; ringPinRax_[k] = rax[k]; }
             }
             ImVec2 a;
