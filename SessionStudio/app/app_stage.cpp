@@ -610,7 +610,7 @@ void App::ViewPanel() {
         if (landLockedHere ? doc_.OriginBoard(t_, cbp) : doc_.BoardAt(t_, cbp)) {
             std::vector<float> seg;
             BoardSolidLines(cbp, seg);
-            const ImU32 colSolid = IM_COL32(80, 220, 255, 170);
+            const ImU32 colSolid = theme::U32(theme::ColliderSolid);
             for (size_t i = 0; i + 5 < seg.size(); i += 6) {
                 ImVec2 a, c;
                 if (PU(&seg[i], a) && PU(&seg[i + 3], c)) dl->AddLine(a, c, colSolid, 1.f);
@@ -621,7 +621,7 @@ void App::ViewPanel() {
                 float pts[kBoardSolidPoints][3], rad[kBoardSolidPoints];
                 const int np = BoardSolidPoints(csV.data(), crig, legSide, pts, rad);
                 const float deep = BoardPenetration(csV.data(), crig, legSide, cbp);
-                const ImU32 colPt = deep > 0.3f ? IM_COL32(255, 70, 60, 230) : IM_COL32(255, 220, 90, 230);
+                const ImU32 colPt = theme::U32(deep > 0.3f ? theme::ColliderInside : theme::ColliderPoint);
                 float up[3] = {0.f, 0.f, 1.f};
                 QRotVec(cbp.q, up[0], up[1], up[2]);
                 for (int i = 0; i < np; i++) {
@@ -802,7 +802,8 @@ void App::ViewPanel() {
                     // foot goes straight up as the arrow points (the rise alone follows the deck's up, sideways in a flip)
                     ok = doc_.BoardFootFree(side, t_) ? doc_.BoardFootTo(side, target, t_) : doc_.BoardFootRiseTo(side, target, t_);
                     char msg[80];
-                    snprintf(msg, sizeof(msg), "foot height: %.1f cm from the game's foot%s", doc_.FeetAt(t_).rise[side], doc_.TakeBoardBlock() ? ", at the board" : "");
+                    snprintf(msg, sizeof(msg), "foot height: %.1f cm from the game's foot%s%s", doc_.FeetAt(t_).rise[side], doc_.TakeBoardBlock() ? ", at the board" : "",
+                             doc_.TakeFootLimit() ? ", at its limit" : "");   // one message: two would overwrite each other each frame
                     if (status_ != msg) Status(msg);
                 } else if (m[12] == given[0] && m[13] == given[1] && m[14] != given[2])
                     ok = doc_.BoardFootLiftTo(side, target, t_);   // the vertical arrow: heel up, or toes up going down
@@ -810,7 +811,7 @@ void App::ViewPanel() {
                 if (!ok) Status("not possible here");
                 if (doc_.TakeKneeLimit()) Status("knee locked: the foot stays one shin from its knee (untick Lock knee to go further)");
                 if (doc_.TakeBoardBlock()) Status("the foot touches the board: it stops there");
-                if (doc_.TakeFootLimit()) Status("the foot is at its limit (leg straight, raised 40 cm or slid 80 cm): it stops there");
+                if (doc_.TakeFootLimit()) Status("the foot is at its limit (leg straight, height -80 to +40 cm or slid 80 cm): it stops there");
             }
             usingGizmo = ImGuizmo::IsUsing();
             if (usingGizmo && ringBuilt) {   // the first frame of a ring gesture: keep this ring until it ends

@@ -4,6 +4,7 @@
 #include "ik.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
 constexpr float kKeyEps = 1e-3f;
@@ -33,15 +34,15 @@ BoardFeet EditorDoc::BlockedByBoard(int side, float t, const BoardFeet& f) const
     SeatWeightsAt(t, f, sw);
     if (sw[side] >= 0.5f) return f;   // seated: the seating lays the sole on the deck
     const BoardFeet old = FeetAt(t);
-    float ankle[3] = {0.f, 0.f, 0.f};
+    float pts[kBoardSolidPoints][3] = {};   // the last pose's test points (shoe and shin)
     auto depth = [&](const BoardFeet& x) {
         std::vector<FTr> cs;
         feetOverride_ = &x;
         ComponentPose(t, cs, false);
         feetOverride_ = nullptr;
         if ((int)cs.size() != (int)skel_.names.size()) return 0.f;
-        const FTr& F = cs[rig_.foot[side]];
-        ankle[0] = F.px; ankle[1] = F.py; ankle[2] = F.pz;
+        float radius[kBoardSolidPoints];
+        BoardSolidPoints(cs.data(), rig_, side, pts, radius);
         return BoardPenetration(cs.data(), rig_, side, b);
     };
     auto mix = [&](float u) {   // this side's values, u of the way from the stored ones to f
@@ -59,11 +60,17 @@ BoardFeet EditorDoc::BlockedByBoard(int side, float t, const BoardFeet& f) const
     // a shoe already in it (an older clip) may move, never deeper; 3 mm for the deck's curves and the sole's points
     // 2026-12-10 (measured: 0.05 cm more at each step crept 0.8 cm into the board over a drag): never deeper than before
     const float allow = std::max(0.3f, depth(old));
-    const float a0[3] = {ankle[0], ankle[1], ankle[2]};
+    float from[kBoardSolidPoints][3];
+    std::memcpy(from, pts, sizeof from);
     const float d1 = depth(f);
-    const float far = std::sqrt((ankle[0] - a0[0]) * (ankle[0] - a0[0]) + (ankle[1] - a0[1]) * (ankle[1] - a0[1]) + (ankle[2] - a0[2]) * (ankle[2] - a0[2]));
-    // the first step on the way that goes in, steps of at most 0.75 cm of the ankle (the deck is 1.6 cm thick): a quick
-    // drag never jumps through the board
+    float far = 0.f;
+    for (int i = 0; i < kBoardSolidPoints; i++) {
+        const float x = pts[i][0] - from[i][0], y = pts[i][1] - from[i][1], z = pts[i][2] - from[i][2];
+        far = std::max(far, std::sqrt(x * x + y * y + z * z));
+    }
+    // the first step on the way that goes in, steps of at most 0.75 cm of the fastest test point (the deck is 1.6 cm
+    // thick): a quick drag, a ring or the knee slider never jumps through the board (2026-12-10, review: counted from the
+    // ankle, which a turn or the knee hardly moves, 14 of 864 such jumps went through it)
     const int steps = std::clamp((int)std::ceil(far / 0.75f), 1, 120);
     float hi = -1.f;
     for (int i = 1; i <= steps; i++) if ((i == steps ? d1 : depth(mix((float)i / steps))) > allow) { hi = (float)i / steps; break; }
@@ -87,14 +94,14 @@ void EditorDoc::StoreFeet(int side, float t, const BoardFeet& fAsked) {
     }
     if (!std::isfinite(t)) t = 0.f;
     t = KeyTime(std::clamp(t, 0.f, clip_.duration));
-    auto put = [&](float at, const BoardFeet& v) {
-        auto one = [&](std::vector<PosKey>& keys, float x, float y, float z, bool smooth = true) {
+    auto put = [&](float at, const BoardFeet& v, bool eased = true) {
+        auto one = [&](std::vector<PosKey>& keys, float x, float y, float z, bool smooth) {
             for (auto& k : keys) if (std::fabs(k.t - at) < kKeyEps) { k.v[0] = x; k.v[1] = y; k.v[2] = z; return; }
             keys.push_back(PosKey{at, {x, y, z}, smooth});
             std::sort(keys.begin(), keys.end(), [](const PosKey& a, const PosKey& b) { return a.t < b.t; });
         };
-        one(clip_.feetA[side], v.knee[side], v.slide[side][0], v.slide[side][1]);
-        one(clip_.feetB[side], v.turn[side], v.lift[side], v.roll[side]);
+        one(clip_.feetA[side], v.knee[side], v.slide[side][0], v.slide[side][1], eased);
+        one(clip_.feetB[side], v.turn[side], v.lift[side], v.roll[side], eased);
         one(clip_.feetC[side], v.on[side] >= 0.5f ? 1.f : 0.f, v.rise[side], 0.f, false);
     };
     // the first key in the middle: the start keeps what it had (as for the bones)
@@ -102,8 +109,11 @@ void EditorDoc::StoreFeet(int side, float t, const BoardFeet& fAsked) {
     // the body's automatic keys sit at the start, the flip and the landing (SeedKeys), the legs' only at the start. A
     // foot's first key now gets the same instants, holding what the foot had there (the game's foot, unless set)
     if (clip_.feetA[side].empty() && autoStartKey) {
-        for (float st : seedFeet_ ? SeedTimes() : std::vector<float>{0.f})
-            if (std::fabs(st - t) >= kKeyEps && st <= clip_.duration + kKeyEps) put(st, c);
+        // 2026-12-10 (review): with the flip and landing keys these are linear: eased, the curve swung the foot the other
+        // way (0.9 cm for 8 cm) between two of them
+        const std::vector<float> seeds = seedFeet_ ? SeedTimes() : std::vector<float>{0.f};
+        for (float st : seeds)
+            if (std::fabs(st - t) >= kKeyEps && st <= clip_.duration + kKeyEps) put(st, c, seeds.size() < 2);
     }
     put(t, f);
     c.knee[side] = c.turn[side] = c.lift[side] = c.roll[side] = c.rise[side] = c.slide[side][0] = c.slide[side][1] = 0.f;   // the keys replace them
@@ -260,7 +270,10 @@ bool EditorDoc::BoardSlideTo(int side, const float target[3], float t) {
             return x[0] * (y[1] * z[2] - y[2] * z[1]) - x[1] * (y[0] * z[2] - y[2] * z[0]) + x[2] * (y[0] * z[1] - y[1] * z[0]);
         };
         const float D = det3(a, b, u);
-        if (std::fabs(D) > 0.2f) {   // the deck's up well off the sole's plane
+        // 2026-12-10 (review): was 0.2. A foot rolled 80-90 deg has the deck's up almost in its sole's plane (0.11-0.2
+        // measured) and fell to the plane slide below, which moved it as far aside as up. Solved here it goes up, and the
+        // stop below holds it if it would leave the line
+        if (std::fabs(D) > 0.05f) {   // the deck's up well off the sole's plane
             float x[3] = {det3(v, b, u) / D, det3(a, v, u) / D, det3(a, b, v) / D};
             // 2026-12-10 (same report: pulled on Y, the left foot of KickFlip_6 also went 26 cm up over 40 cm): the slide
             // and rise are not laid out exactly along those axes (the turn, the deck's kick, the leg), and as the arrow

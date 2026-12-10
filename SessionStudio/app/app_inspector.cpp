@@ -115,6 +115,7 @@ void App::InspectorSelection() {
             const bool changed = ImGui::SliderFloat("knee", &knee, -kKneeOutMax, kKneeOutMax, "%+.0f°");
             if (ImGui::IsItemActivated()) doc_.CheckpointState(st, "knee");
             if (changed) doc_.BoardKneeSet(side, knee, t_);
+            if (doc_.TakeBoardBlock()) Status("the foot touches the board: it stops there");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Turns the knee around the hip -> foot axis; the foot stays on the board.\n+ moves the knee away from the other leg.");
         } else if (!legSel && doc_.IkChain(sel_, iu, ifo, ih)) {   // 2026-12-10: legs are never pulled by IK any more
             const bool sliderOff = handle == IkJoint::Mid && !keepInPlace_;

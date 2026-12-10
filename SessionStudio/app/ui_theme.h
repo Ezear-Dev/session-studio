@@ -24,6 +24,10 @@ inline const ImVec4 Good(0.239f, 0.745f, 0.486f, 1.f);       // #3DBE7C recorded
 inline const ImVec4 Warn(0.949f, 0.702f, 0.239f, 1.f);       // #F2B33D warnings
 inline const ImVec4 Bad(0.898f, 0.325f, 0.294f, 1.f);        // #E5534B errors
 inline const ImVec4 Ghost(0.357f, 0.549f, 1.f, 1.f);         // #5B8CFF what comes from the game (ghost, game row, phases)
+// the Collider view (2026-12-10): the board's solid, the leg's test points, and the same points inside the board
+inline const ImVec4 ColliderSolid(80 / 255.f, 220 / 255.f, 1.f, 170 / 255.f);
+inline const ImVec4 ColliderPoint(1.f, 220 / 255.f, 90 / 255.f, 230 / 255.f);
+inline const ImVec4 ColliderInside(1.f, 70 / 255.f, 60 / 255.f, 230 / 255.f);
 
 inline ImVec4 Alpha(const ImVec4& c, float a) { return ImVec4(c.x, c.y, c.z, a); }
 inline ImU32 U32(const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); }

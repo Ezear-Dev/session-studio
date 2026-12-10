@@ -43,6 +43,28 @@ TEST(feet_first_key_holds_flip_and_landing) {
     }
     CHECK(worst < 0.05f);
     CHECK(d.clip().feetA[1].size() == 4);   // start, flip, landing and the moved instant
+    // 2026-12-10 (review): between the keys the foot never goes the other way (eased keys swung it 0.9 cm back), also in
+    // the clip as saved (the game plays the file) and for a first move between the start and the flip
+    auto overshoot = [&](const EditorDoc& doc, float at) {
+        const BoardFeet k = doc.FeetAt(at);
+        float out = 0.f;
+        for (float x = 0.f; x <= doc.clip().duration; x += 0.002f) {
+            const BoardFeet f = doc.FeetAt(x);
+            const float v[3] = {f.slide[1][0], f.slide[1][1], f.rise[1]}, key[3] = {k.slide[1][0], k.slide[1][1], k.rise[1]};
+            for (int i = 0; i < 3; i++) out = std::fmax(out, std::fmax(std::min(0.f, key[i]) - v[i], v[i] - std::max(0.f, key[i])));
+        }
+        return out;
+    };
+    CHECK(overshoot(d, mid) < 0.05f);
+    EditorDoc back;
+    CHECK(back.LoadSkeleton(skel, err) && back.OpenClip(ClipToJson(d.clip()), name, err));
+    CHECK(overshoot(back, mid) < 0.05f);
+    d.ResetFeet();
+    const float early = 0.5f * (seeds[0] + seeds[1]);
+    ankle(early, 1, a);
+    const float target2[3] = {a[0], a[1] + 8.f, a[2]};
+    CHECK(d.BoardFootTo(1, target2, early));
+    CHECK(overshoot(d, early) < 0.05f);
     std::printf("foot moved %.1f cm at %.2f s: at the start / flip %.2f / landing %.2f it moved at most %.3f cm (%d keys)\n",
                 went, mid, seeds[1], seeds[2], worst, (int)d.clip().feetA[1].size());
 }
