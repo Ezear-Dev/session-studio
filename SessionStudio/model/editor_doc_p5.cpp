@@ -112,17 +112,24 @@ void EditorDoc::StoreFeet(int side, float t, const BoardFeet& fAsked) {
         one(clip_.feetC[side], v.on[side] >= 0.5f ? 1.f : 0.f, v.rise[side], 0.f, false);
     };
     // the first key in the middle: the start keeps what it had (as for the bones)
-    // 2026-12-10 (owner: a foot moved between the flip and the landing changed the legs at the flip and the landing too):
-    // the body's automatic keys sit at the start, the flip and the landing (SeedKeys), the legs' only at the start. A
-    // foot's first key now gets the same instants, holding what the foot had there (the game's foot, unless set)
+    // 2026-12-10 (owner: a foot moved between the flip and the landing changed the legs elsewhere too): a foot's first
+    // key also keys the instants around it (FeetSeedTimes), holding what the foot had there (the game's foot, unless set)
+    // 2026-12-11 (owner): these automatic keys are Smooth, as the moved one
+    bool seeded = false;
     if (clip_.feetA[side].empty() && autoStartKey) {
-        // 2026-12-10 (review): with the flip and landing keys these are linear: eased, the curve swung the foot the other
-        // way (0.9 cm for 8 cm) between two of them
-        const std::vector<float> seeds = seedFeet_ ? SeedTimes() : std::vector<float>{0.f};
+        const std::vector<float> seeds = seedFeet_ ? FeetSeedTimes() : std::vector<float>{0.f};
         for (float st : seeds)
-            if (std::fabs(st - t) >= kKeyEps && st <= clip_.duration + kKeyEps) put(st, c, seeds.size() < 2);
+            if (std::fabs(st - t) >= kKeyEps && st <= clip_.duration + kKeyEps) put(st, c);
+        seeded = true;
     }
     put(t, f);
+    // ...but a stretch between two automatic keys, where the foot only stays put, is Linear: the spline would swing it
+    // the wrong way there (measured 0.5 to 0.9 cm before the flip for an 8 cm move)
+    if (seeded)
+        for (size_t i = 0; i + 1 < clip_.feetA[side].size(); i++) {
+            PosKey &a = clip_.feetA[side][i], &b = clip_.feetB[side][i];
+            if (std::fabs(a.t - t) >= kKeyEps && std::fabs(clip_.feetA[side][i + 1].t - t) >= kKeyEps) a.smooth = b.smooth = false;
+        }
     c.knee[side] = c.turn[side] = c.lift[side] = c.roll[side] = c.rise[side] = c.slide[side][0] = c.slide[side][1] = 0.f;   // the keys replace them
     c.placed[side] = false;
 }
@@ -1261,6 +1268,20 @@ std::vector<float> EditorDoc::SeedTimes() const {
         for (float t : times) if (std::fabs(t - pt) < 1.5f / 30.f) near = true;
         if (!near) times.push_back(pt);
     }
+    return times;
+}
+
+// 2026-12-11 (owner): a foot's automatic keys in a trick: the start, the flip and the last instant (the junction with its
+// landing clip, as LinkStartToTrick reads it). None at the landing marker: nothing holds the legs in the landing phase
+std::vector<float> EditorDoc::FeetSeedTimes() const {
+    std::vector<float> times{0.f};
+    if (!HasFigure() || !IsTrickClip()) return times;
+    const TrickMarkers& m = clip_.markers;
+    const float ground = m.ok ? m.ground : clip_.duration;
+    const float end = std::min(ground > 0.f ? ground : clip_.duration, clip_.duration);
+    const float flip = PhaseStart(2), near = 1.5f / 30.f;
+    if (flip >= near && flip <= end - near) times.push_back(flip);
+    if (end > 0.f) times.push_back(end);
     return times;
 }
 

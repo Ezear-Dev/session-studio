@@ -230,6 +230,7 @@ public:
     // animation (the game's pose there). Nothing for a loop clip, a clip with keys, or without a figure. Returns the key count.
     int SeedKeys();
     std::vector<float> SeedTimes() const;   // the instants SeedKeys keys (start; a trick: its flip and landing too)
+    std::vector<float> FeetSeedTimes() const;   // a foot's first key also keys these (a trick: start, flip, last instant)
 
     // hand IK: UpperArm -> Forearm -> Hand chain on the side of the given bone (arm, hand or finger)
     // also Thigh -> Calf -> Foot for a leg bone (hand = the foot), only if the foot is editable
@@ -492,7 +493,7 @@ private:
     // rise: unchanged when the sole is not over the deck; gapOut: the gap at rise
     bool RiseOntoTop(int side, float t, const BoardFeet& w, float lo, float hi, float& rise, float* gapOut = nullptr) const;
     std::string setDownWhy_;   // BoardFootSetDown's message when it could not reach the top
-    bool seedFeet_ = true;   // a foot's first key also keys SeedTimes (off for the leg key conversion)
+    bool seedFeet_ = true;   // a foot's first key also keys FeetSeedTimes (off for the leg key conversion)
 
     SkeletonFile skel_;
     MirrorMap map_;
