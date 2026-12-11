@@ -308,7 +308,7 @@ TEST(p6_editor_seed_keys) {
     CHECK(editable > 30 && n == editable * 3);
     const auto times = d.KeyTimes(-1);
     CHECK(times.size() == 3);
-    if (times.size() == 3) { CHECK_NEAR(times[1], 6 / 30.f, 1e-4); CHECK_NEAR(times[2], 24 / 30.f, 1e-4); }
+    if (times.size() == 3) { CHECK_NEAR(times[1], 6 / 30.f, 1e-4); CHECK_NEAR(times[2], d.clip().duration, 1e-4); }   // the last instant, not the landing marker (24)
     // replace mode: the seeded pose is the game's pose at those instants
     // 2026-12-09: an arm (a trick's legs are not keyed: its feet follow the game)
     const int calf = [&] { for (int b = 0; b < d.BoneCount(); b++) if (d.skeleton().names[b] == "AMXX_L_Forearm") return b; return -1; }();

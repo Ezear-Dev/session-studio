@@ -113,11 +113,11 @@ void EditorDoc::StoreFeet(int side, float t, const BoardFeet& fAsked) {
     };
     // the first key in the middle: the start keeps what it had (as for the bones)
     // 2026-12-10 (owner: a foot moved between the flip and the landing changed the legs elsewhere too): a foot's first
-    // key also keys the instants around it (FeetSeedTimes), holding what the foot had there (the game's foot, unless set)
+    // key also keys the instants around it (SeedTimes), holding what the foot had there (the game's foot, unless set)
     // 2026-12-11 (owner): these automatic keys are Smooth, as the moved one
     bool seeded = false;
     if (clip_.feetA[side].empty() && autoStartKey) {
-        const std::vector<float> seeds = seedFeet_ ? FeetSeedTimes() : std::vector<float>{0.f};
+        const std::vector<float> seeds = seedFeet_ ? SeedTimes() : std::vector<float>{0.f};
         for (float st : seeds)
             if (std::fabs(st - t) >= kKeyEps && st <= clip_.duration + kKeyEps) put(st, c);
         seeded = true;
@@ -1258,22 +1258,9 @@ void EditorDoc::RetargetVariant(const FigureVariant& v) {
     pending_.clear();
 }
 
+// 2026-12-11 (owner): the automatic keys of a trick (body and feet): the start, the flip and the last instant (the junction
+// with its landing clip, as LinkStartToTrick reads it). None at the landing marker: nothing holds the pose in the landing phase
 std::vector<float> EditorDoc::SeedTimes() const {
-    std::vector<float> times{0.f};
-    if (!HasFigure() || !IsTrickClip()) return times;
-    for (int ph : {2, 4}) {   // flip, landing
-        const float pt = PhaseStart(ph);
-        if (pt <= 0.f || pt > clip_.duration) continue;
-        bool near = false;
-        for (float t : times) if (std::fabs(t - pt) < 1.5f / 30.f) near = true;
-        if (!near) times.push_back(pt);
-    }
-    return times;
-}
-
-// 2026-12-11 (owner): a foot's automatic keys in a trick: the start, the flip and the last instant (the junction with its
-// landing clip, as LinkStartToTrick reads it). None at the landing marker: nothing holds the legs in the landing phase
-std::vector<float> EditorDoc::FeetSeedTimes() const {
     std::vector<float> times{0.f};
     if (!HasFigure() || !IsTrickClip()) return times;
     const TrickMarkers& m = clip_.markers;

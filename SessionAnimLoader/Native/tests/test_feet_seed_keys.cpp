@@ -1,5 +1,5 @@
 // 2026-12-10 (owner: "when I move the foot between flip and landing, the legs at the flip and the landing no longer
-// match the recorded pose"): the body's automatic keys sit at the start, the flip and the landing (SeedKeys); a foot's
+// match the recorded pose"): the body's automatic keys sit at the start, the flip and the landing (SeedKeys, until 2026-12-11); a foot's
 // first key only got one at the start, so a foot moved in the air also moved at the flip and the landing. A foot's first
 // key now keys the same instants with what the foot had there (skipped without the owner's files)
 #include "check.h"
@@ -19,7 +19,7 @@ TEST(feet_first_key_holds_flip_and_landing) {
     const FigureVariant v = VariantOfClip(d.clip());
     if (!read(dir + "_figures/" + FigureKey(v) + ".json", fig) || !d.LoadFigure(fig, v, err) || !d.OpenClip(text, name, err)) return;
     d.ResetFeet();   // the feet as the game has them: no foot key
-    const std::vector<float> seeds = d.FeetSeedTimes();
+    const std::vector<float> seeds = d.SeedTimes();
     CHECK(seeds.size() == 3);   // start, flip, last instant
     if (seeds.size() < 3) return;
     const PelvisRig rig = BuildPelvisRig(d.skeleton().names, d.skeleton().parents.data(), (int)d.skeleton().names.size());

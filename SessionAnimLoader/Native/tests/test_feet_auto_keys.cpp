@@ -171,3 +171,23 @@ TEST(feet_auto_keys_junction_locked_and_unlocked) {
     const BoardFeet start = l.FeetAt(0.f);
     CHECK(std::fabs(start.slide[1][0] - te.slide[1][0]) < 0.05f && std::fabs(start.slide[1][1] - te.slide[1][1]) < 0.05f && std::fabs(start.rise[1] - te.rise[1]) < 0.05f);
 }
+
+// 2026-12-11 (owner): the same for the torso and the arms: start, flip, last instant; none at the landing marker
+TEST(body_auto_keys_none_at_the_landing_marker) {
+    EditorDoc d;
+    if (!Trick(d)) { CHECK(false); return; }
+    const float flip = d.PhaseStart(2), land = d.PhaseStart(4), end = End(d);
+    CHECK(d.SeedKeys() > 0);
+    CHECK(!d.clip().tracks.empty());
+    for (const Track& tr : d.clip().tracks) {
+        CHECK(tr.keys.size() == 3);
+        if (tr.keys.size() != 3) return;
+        CHECK(std::fabs(tr.keys[0].t) < 1e-3f && std::fabs(tr.keys[1].t - flip) < 1e-3f && std::fabs(tr.keys[2].t - end) < 1e-3f);
+        CHECK(std::fabs(tr.keys[1].t - land) > 0.05f);
+        for (const Key& k : tr.keys) CHECK(k.smooth);
+    }
+    EditorDoc l;   // and its untouched landing clip gets no body key from it
+    if (!Landing(l)) { CHECK(false); return; }
+    l.SeedLandingFromTrick(d.clip(), false);
+    CHECK(l.clip().tracks.empty());
+}
