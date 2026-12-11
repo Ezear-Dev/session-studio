@@ -293,7 +293,7 @@ bool EditorDoc::LinkStartToTrick(const EditorDoc& trick) {
     // trick and in its landing (boardFeet), so the trick's foot moves seen at its end go on into the landing's start, as the
     // bones do (given back at the catch: nothing). A side the landing had no foot keys for goes back to the game's foot at
     // the landing's end; when the trick ends on the game's foot again, the part the link added goes.
-    linkSeatW_[0] = linkSeatW_[1] = -1.f;
+    linkSeatW_[0] = linkSeatW_[1] = linkTrust_ = -1.f;
     if (FeetFollowGame(clip_.states) && FeetFollowGame(trick.clip_.states)) {
         BoardFeet fe = trick.FeetAt(te);
         const float lw = trick.LegWeightAt(te);   // 1 with play.legsAfterCatch
@@ -305,7 +305,11 @@ bool EditorDoc::LinkStartToTrick(const EditorDoc& trick) {
                 if (lw <= 0.f) fw.placed[s] = false;
             }
             BoardPose dk;
-            if (fw.autoSeat && trick.DeckFor(te, dk)) trick.SeatWeightsAt(te, fw, linkSeatW_);
+            if (fw.autoSeat && trick.DeckFor(te, dk)) {
+                float trust[2] = {1.f, 1.f};
+                trick.SeatWeightsAt(te, fw, linkSeatW_, trust);
+                if (linkSeatW_[0] >= 0.f || linkSeatW_[1] >= 0.f) linkTrust_ = trust[0];
+            }
         }
         constexpr float kSameFeet = 0.05f;        // cm / deg: under this, the game's foot
         auto put = [](std::vector<PosKey>& keys, float at, float x, float y, float z, bool smooth) {

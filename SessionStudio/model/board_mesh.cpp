@@ -302,29 +302,66 @@ int BoardSolidPoints(const FTr* cs, const PelvisRig& r, int s, float out[kBoardS
     return np;
 }
 
-float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b, float grow) {
+namespace {
+// how deep a ball of radius R centred at l (the Flipper's frame) is in the deck, the trucks or the wheels
+float DepthInBoard(const V& l, float R) {
+    float deepest = 0.f;
+    // the deck: inside its outline (rounded ends) and between its bottom and the seat surface, both kicked
+    const float end = l.x < 0.f ? -kDeckTailEnd : kDeckNoseEnd, ax = std::fabs(l.x), ay = std::fabs(l.y);
+    const float flat = end - kDeckSolidHalfWidth;
+    float edge;   // how far inside the outline
+    if (ax <= flat) edge = kDeckSolidHalfWidth - ay;
+    else edge = kDeckSolidHalfWidth - std::sqrt((ax - flat) * (ax - flat) + ay * ay);
+    const float k = DeckKick(l.x), top = kDeckTopOverFlipper + k, bottom = kDeckBottomOverFlipper + k;
+    if (edge + R > 0.f && l.z < top + R && l.z > bottom - R) deepest = std::max(deepest, std::min(edge + R, std::min(top + R - l.z, l.z - bottom + R)));
+    // the trucks and wheels
+    if (ax >= kTruckZoneIn - R && ax <= kTruckZoneOut + R && ay <= kDeckSolidHalfWidth + R && l.z < kDeckBottomOverFlipper + R && l.z > kWheelBottom - R) {
+        const float d = std::min(std::min(ax - kTruckZoneIn + R, kTruckZoneOut + R - ax), std::min(kDeckSolidHalfWidth + R - ay, std::min(kDeckBottomOverFlipper + R - l.z, l.z - kWheelBottom + R)));
+        deepest = std::max(deepest, d);
+    }
+    return deepest;
+}
+}
+
+float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b, float grow, bool tip) {
     float all[kBoardSolidPoints][3], rad[kBoardSolidPoints];
     const int np = BoardSolidPoints(cs, r, s, all, rad);
     const Quat qi = QInv(QNorm(b.q));
     float deepest = 0.f;
     for (int i = 0; i < np; i++) {
+        if (!tip && i == 2) continue;   // heel, ball, TIP, ... (BoardSolidPoints' order)
         const float R = rad[i] + grow;
         const V l = Rot(qi, V{all[i][0] - b.p[0], all[i][1] - b.p[1], all[i][2] - b.p[2]});   // in the Flipper's frame
-        // the deck: inside its outline (rounded ends) and between its bottom and the seat surface, both kicked
-        const float end = l.x < 0.f ? -kDeckTailEnd : kDeckNoseEnd, ax = std::fabs(l.x), ay = std::fabs(l.y);
-        const float flat = end - kDeckSolidHalfWidth;
-        float edge;   // how far inside the outline
-        if (ax <= flat) edge = kDeckSolidHalfWidth - ay;
-        else edge = kDeckSolidHalfWidth - std::sqrt((ax - flat) * (ax - flat) + ay * ay);
-        const float k = DeckKick(l.x), top = kDeckTopOverFlipper + k, bottom = kDeckBottomOverFlipper + k;
-        if (edge + R > 0.f && l.z < top + R && l.z > bottom - R) deepest = std::max(deepest, std::min(edge + R, std::min(top + R - l.z, l.z - bottom + R)));
-        // the trucks and wheels
-        if (ax >= kTruckZoneIn - R && ax <= kTruckZoneOut + R && ay <= kDeckSolidHalfWidth + R && l.z < kDeckBottomOverFlipper + R && l.z > kWheelBottom - R) {
-            const float d = std::min(std::min(ax - kTruckZoneIn + R, kTruckZoneOut + R - ax), std::min(kDeckSolidHalfWidth + R - ay, std::min(kDeckBottomOverFlipper + R - l.z, l.z - kWheelBottom + R)));
-            deepest = std::max(deepest, d);
+        deepest = std::max(deepest, DepthInBoard(l, R));
+    }
+    return deepest;
+}
+
+float BoardSeatedPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b) {
+    float all[kBoardSolidPoints][3], rad[kBoardSolidPoints];
+    const int np = BoardSolidPoints(cs, r, s, all, rad);
+    const Quat qi = QInv(QNorm(b.q));
+    float deepest = 0.f;
+    for (int i = 0; i < np; i++) {
+        const V l = Rot(qi, V{all[i][0] - b.p[0], all[i][1] - b.p[1], all[i][2] - b.p[2]});
+        if (rad[i] > 0.f) deepest = std::max(deepest, DepthInBoard(l, rad[i]));   // the shin, as any foot's
+        else if (i <= 6 && i != 2) {   // heel, ball (the sole's middle) and their edges: how far under the surface
+            const float end = l.x < 0.f ? -kDeckTailEnd : kDeckNoseEnd, ax = std::fabs(l.x), ay = std::fabs(l.y);
+            const float flat = end - kDeckSolidHalfWidth;
+            const float edge = ax <= flat ? kDeckSolidHalfWidth - ay : kDeckSolidHalfWidth - std::sqrt((ax - flat) * (ax - flat) + ay * ay);
+            if (edge < 0.f) continue;
+            const float sink = kDeckTopOverFlipper + kSoleOverDeck + DeckKick(l.x) - l.z;
+            deepest = std::max(deepest, sink - ((i <= 1 ? kSeatedSink : kSeatedEdgeSink) - kBoardTouch));
         }
     }
     return deepest;
+}
+
+bool ColliderTip(const BoardFeet& from, const BoardFeet& to, int s, float seatW, float trust) {
+    // 2026-12-11 (review): only for a heel up. With the toes up the tip is the point that rises into whatever is over it
+    const bool toesBend = seatW >= 0.f && trust >= 0.5f && to.lift[s] > 0.f && to.knee[s] == from.knee[s] && to.turn[s] == from.turn[s] &&
+                          to.roll[s] == from.roll[s] && to.rise[s] == from.rise[s] && to.slide[s][0] == from.slide[s][0] && to.slide[s][1] == from.slide[s][1];
+    return !toesBend;
 }
 
 SoleTop SoleOverDeckTop(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b) {

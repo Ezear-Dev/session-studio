@@ -77,7 +77,20 @@ constexpr float kTruckZoneIn = 17.f, kTruckZoneOut = 27.f, kWheelBottom = -5.5f;
 // the shin as balls of this radius (body.glb's trouser leg: 7.2 to 7.7 cm on average round the shin bone, up to 10)
 constexpr float kShinRadius = 7.f;
 // grow: every test point counted this much bigger (cm): > 0 says "touching or within grow of it" (BoardFootContact)
-float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b, float grow = 0.f);
+// tip false: without the sole's tip point (it follows the foot, not the toe bone: wrong where the toes are bent)
+float BoardPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b, float grow = 0.f, bool tip = true);
+// as deep as the collider lets a point be before it stops a foot
+constexpr float kBoardTouch = 0.3f;
+// 2026-12-11 (review: a foot the GAME has on the deck was never collided, wherever the edited foot was): the same board
+// for such a foot, which rests on the deck: its sole counts only once it is under the surface by more than the mod itself
+// puts it there. Heel and ball, the sole's middle, which the mod sets on the surface (0.1 cm under at most in 50778
+// poses of the handles' mild range): kSeatedSink (the deck is 1.6 cm thick). The edges, which the mod's turn and roll
+// take down to 3.1 cm: kSeatedEdgeSink. Not the tip (it does not bend with the toes). The shin as for any foot (never in
+// the deck on a seated foot: 0 of 6417 samples of the owner's clips)
+constexpr float kSeatedSink = 1.5f, kSeatedEdgeSink = 3.5f;
+float BoardSeatedPenetration(const FTr* cs, const PelvisRig& r, int s, const BoardPose& b);
+// false: the collider leaves the sole's tip point out for this change of side s's values (from -> to)
+bool ColliderTip(const BoardFeet& from, const BoardFeet& to, int s, float seatW, float trust);
 // 2026-12-10 (owner: "put a foot on the board, slide it on it, take it off", measured on the pose being EDITED, never
 // on the game's foot): the edited sole against the TOP of the deck, the surface the mod seats feet on (board.h:
 // kDeckTopOverFlipper + DeckKick along the deck, the sole kSoleOverDeck over it; not board.glb's slightly concave grip,

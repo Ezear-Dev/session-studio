@@ -322,7 +322,7 @@ public:
     // (a part it adds also gets a game's-pose key at the end), adds no undo step: undoing the trick brings the landing
     // back with it. While linked, 0 is a locked instant of the landing. True if the landing changed.
     bool LinkStartToTrick(const EditorDoc& trick);
-    void UnlinkStart() { startLinked_ = false; linkSeatW_[0] = linkSeatW_[1] = -1.f; }
+    void UnlinkStart() { startLinked_ = false; linkSeatW_[0] = linkSeatW_[1] = linkTrust_ = -1.f; }
     bool StartLinked() const { return startLinked_ && IsLandingClip(); }
     // interpolation of a key: 0 smooth, 1 linear, 2 constant (step)
     enum Interp { IP_Smooth = 0, IP_Linear = 1, IP_Step = 2 };
@@ -510,9 +510,9 @@ private:
     // 2026-12-09: the seat weights as the player smooths them (SeatWeightsAt); noFeet_: ComponentPose without the feet
     // (the game's sole, measured for them); seatCache_: the last ones, reused only inside a handle's measuring loop
     mutable bool noFeet_ = false;
-    struct SeatCache { bool ok = false; float t = 0.f; float w[2] = {-1.f, -1.f}; };
+    struct SeatCache { bool ok = false; float t = 0.f; float w[2] = {-1.f, -1.f}; float trust[2] = {1.f, 1.f}; };
     mutable SeatCache seatCache_;
-    void SeatWeightsAt(float t, const BoardFeet& f, float w[2]) const;
+    void SeatWeightsAt(float t, const BoardFeet& f, float w[2], float* trust = nullptr) const;   // trust: BoardFeet::trust
     bool pelPending_ = false;
     float pel_[3] = {0, 0, 0};
     bool rotPending_ = false;             // a back pull not keyed yet turned the pelvis: DiscardPending gives it back
@@ -546,6 +546,7 @@ private:
     // 2026-12-10: the trick's seat weights at its end (the player keeps them from one layer to the next): a linked
     // landing's preview starts from them, not from its own gap's (-1: none)
     float linkSeatW_[2] = {-1.f, -1.f};
+    float linkTrust_ = -1.f;   // 2026-12-11: and the deck's trust there (the player's trustW_ goes on across the layers)
     bool landCover_ = false;              // the trick has a landing clip for all its variants (given by the app)
     void LockKeysAt(float t, bool skipLegs);
     bool EndLockedRule() const;           // the end lock rule alone (without the "trick end still posed" exception)

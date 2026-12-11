@@ -466,7 +466,7 @@ void EditorDoc::ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool r
                 if (w <= 0.f) f.placed[s] = false;
             }
         }
-        if (f.autoSeat && hasDeck) SeatWeightsAt(t, f, f.seatW);
+        if (f.autoSeat && hasDeck) SeatWeightsAt(t, f, f.seatW, f.trust);
         ApplyBoardFeet(out.data(), n, rig_, f, hasDeck ? &deck : nullptr);   // 2026-12-05: the same rule as the game
     }
 }
@@ -474,10 +474,14 @@ void EditorDoc::ComponentPose(float t, std::vector<FTr>& out, bool ghost, bool r
 // 2026-12-09 (owner: Ollie, the pop took the game's sole off the deck in one frame and the foot jumped): as the player
 // (PostApply), each foot's seat weight goes toward its gap's at most 1 / kSeatBlendS a second. Played over the last
 // kSeatBlendS at 60 frames a second, from the gap's weight there (enough to reach any value, as the player can)
-void EditorDoc::SeatWeightsAt(float t, const BoardFeet& f, float w[2]) const {
+void EditorDoc::SeatWeightsAt(float t, const BoardFeet& f, float w[2], float* trustOut) const {
     w[0] = w[1] = -1.f;
     if (!rig_.Ok()) return;
-    if (feetOverride_ && seatCache_.ok && std::fabs(seatCache_.t - t) < 1e-6f) { w[0] = seatCache_.w[0]; w[1] = seatCache_.w[1]; return; }
+    if (feetOverride_ && seatCache_.ok && std::fabs(seatCache_.t - t) < 1e-6f) {
+        w[0] = seatCache_.w[0]; w[1] = seatCache_.w[1];
+        if (trustOut) { trustOut[0] = seatCache_.trust[0]; trustOut[1] = seatCache_.trust[1]; }
+        return;
+    }
     const bool side[2] = {f.Side(0), f.Side(1)};
     if (!side[0] && !side[1]) return;
     constexpr float kStep = 1.f / 60.f;
@@ -486,14 +490,15 @@ void EditorDoc::SeatWeightsAt(float t, const BoardFeet& f, float w[2]) const {
     const bool before = noFeet_;
     noFeet_ = true;
     const TrickMarkers mk = Markers();   // a new clip has them from its recording before it is saved
-    auto targets = [&](float at, float tg[2]) {   // one pose for both feet
-        tg[0] = tg[1] = -1.f;
+    auto targets = [&](float at, float tg[2], float& touch) {   // one pose for both feet
+        tg[0] = tg[1] = touch = -1.f;
         BoardPose deck;
         if (!DeckFor(at, deck)) return;
         ComponentPose(at, g, false);
         BoardPose real;   // 2026-12-10: the recorded (visible) board, as the player's (DeckTrust)
         float trust = BoardAt(at, real) ? DeckTrust(deck.q, real.q) : 1.f;
         if (!TrickSeatsAt(IsTrickClip(), mk.ok, mk.land, at)) trust = 0.f;   // 2026-12-10, as the player (the markers the clip saves)
+        touch = trust;
         for (int s = 0; s < 2; s++) if (side[s]) tg[s] = SeatTarget(SoleGapOverDeck(g.data(), rig_, s, deck), trust);
     };
     // 2026-12-10 (owner: Studio stuttered where the game was smooth): the replay started at t - kSeatBlendS, so its 1/60 s
@@ -502,13 +507,19 @@ void EditorDoc::SeatWeightsAt(float t, const BoardFeet& f, float w[2]) const {
     const int k1 = (int)std::floor(t / kStep + 1e-4f);
     const float tA = k1 * kStep, tB = tA + kStep;
     tc = std::max(0.f, (k1 - (int)std::ceil(kSeatBlendS / kStep)) * kStep);
-    float cur[2], atA[2] = {-1.f, -1.f};
-    targets(tc, cur);
-    if (tc <= 1e-6f && StartLinked())   // a linked landing goes on from the weights its trick ended with (as the player)
+    float cur[2], atA[2] = {-1.f, -1.f}, touch, touchA = -1.f;
+    targets(tc, cur, touch);
+    if (tc <= 1e-6f && StartLinked()) {   // a linked landing goes on from the weights its trick ended with (as the player)
         for (int s = 0; s < 2; s++) if (linkSeatW_[s] >= 0.f && cur[s] >= 0.f) cur[s] = linkSeatW_[s];
+        if (linkTrust_ >= 0.f && touch >= 0.f) touch = linkTrust_;   // and from the deck's trust there
+    }
     auto stepTo = [&](float tn) {
-        float tgs[2];
-        targets(tn, tgs);
+        float tgs[2], tt;
+        targets(tn, tgs, tt);
+        {   // the trust moves as the weights do (the player's trustW_)
+            const float step = (tn - tc) / kSeatBlendS;
+            touch = tt < 0.f || touch < 0.f ? tt : touch < tt ? std::min(tt, touch + step) : std::max(tt, touch - step);
+        }
         for (int s = 0; s < 2; s++) {
             if (!side[s]) continue;
             const float tg = tgs[s];
@@ -519,14 +530,18 @@ void EditorDoc::SeatWeightsAt(float t, const BoardFeet& f, float w[2]) const {
         tc = tn;
     };
     for (int k = (int)std::lround(tc / kStep) + 1; k <= k1 + 1; k++) {
-        if (k == k1 + 1) { atA[0] = cur[0]; atA[1] = cur[1]; }   // tc is tA here
+        if (k == k1 + 1) { atA[0] = cur[0]; atA[1] = cur[1]; touchA = touch; }   // tc is tA here
         stepTo(k * kStep);
     }
-    if (tc < tB - 1e-6f) { atA[0] = cur[0]; atA[1] = cur[1]; stepTo(tB); }   // t in the first step of the clip
+    if (tc < tB - 1e-6f) { atA[0] = cur[0]; atA[1] = cur[1]; touchA = touch; stepTo(tB); }   // t in the first step of the clip
     const float u = std::clamp((t - tA) / kStep, 0.f, 1.f);
     for (int s = 0; s < 2; s++) cur[s] = (atA[s] < 0.f || cur[s] < 0.f) ? cur[s] : atA[s] + (cur[s] - atA[s]) * u;
     noFeet_ = before;
     w[0] = cur[0]; w[1] = cur[1];
+    if (touchA >= 0.f && touch >= 0.f) touch = touchA + (touch - touchA) * u;
+    const float trust = touch < 0.f ? 1.f : touch;
+    if (trustOut) trustOut[0] = trustOut[1] = trust;
+    seatCache_.trust[0] = seatCache_.trust[1] = trust;
     seatCache_.ok = true; seatCache_.t = t; seatCache_.w[0] = w[0]; seatCache_.w[1] = w[1];
 }
 

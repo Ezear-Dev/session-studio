@@ -199,6 +199,7 @@ private:
     // 2026-12-09 (owner: Ollie, the foot jumped as the pop took it off the deck in one frame): each foot's seat weight,
     // going toward the gap's at most 1 / kSeatBlendS a second (seatOk_: it had one on the last frame); postDt_: that frame's dt
     float seatW_[2] = {1.f, 1.f};
+    float trustW_[2] = {1.f, 1.f};   // 2026-12-11: BoardFeet::trust, smoothed the same way
     bool seatOk_[2] = {false, false};
     float postDt_ = 0.f;
     // 2026-12-05 (owner: a flip trick out of a grind made the feet glitch): the deck of the last grind frame. Out of the

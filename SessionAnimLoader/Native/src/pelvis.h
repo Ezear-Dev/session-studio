@@ -71,6 +71,9 @@ struct BoardFeet {
     // 2026-12-09: with autoSeat, each foot's seat weight (1 seated .. 0 free) given by the caller, smoothed over time (the
     // player's frames, the editor's preview: kSeatBlendS); negative: from the game sole's gap alone. Never written
     float seatW[2] = {-1.f, -1.f};
+    // 2026-12-11: how much the deck is there to be touched by each foot (0 .. 1: DeckTrust, 0 before a trick's landing
+    // marker), smoothed by the caller like seatW; a heel / toe lift keeps the sole out of the deck that much. Never written
+    float trust[2] = {1.f, 1.f};
     bool Side(int s) const { return on[s] > 1e-3f && (placed[s] || knee[s] != 0.f || slide[s][0] != 0.f || slide[s][1] != 0.f || turn[s] != 0.f || lift[s] != 0.f || roll[s] != 0.f || rise[s] != 0.f); }
     bool Any() const { return Side(0) || Side(1); }
 };

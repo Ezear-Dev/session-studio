@@ -115,7 +115,7 @@ TEST(foot_put_on_the_deck_slides_on_its_top_and_comes_off) {
     int done = 0, spotsAll = 0, floorAll = 0;
     for (const char* name : {"KickFlip_RGS_regular_6.sanim", "KickFlip_RGS_regular_8.sanim", "Treflip_RGS_regular_9.sanim"}) {
         const std::vector<Spot> spots = FreeOverDeck(name);
-        if (spots.empty()) { std::printf("%s: no free foot over an upright deck (or no file)\n", name); continue; }
+        if (spots.empty()) { std::printf("SKIPPED put on the deck: %s missing, or no free foot over an upright deck\n", name); continue; }
         // every spot: the put brings the sole onto the top, or as low as the mod lets it (said, and lower than before)
         EditorDoc d;
         float t = -1.f; int s = 0, onTop = 0, floor = 0; float worstFloor = 0.f;
@@ -210,7 +210,7 @@ TEST(foot_put_on_the_deck_slides_on_its_top_and_comes_off) {
 // a gesture that does not start on the deck's top is not held (older behaviour kept)
 TEST(foot_not_on_the_top_is_not_held) {
     float t; int s;
-    if (!FindFreeOverDeck("KickFlip_RGS_regular_8.sanim", t, s)) return;
+    if (!FindFreeOverDeck("KickFlip_RGS_regular_8.sanim", t, s)) { std::printf("SKIPPED foot not on the top: KickFlip_RGS_regular_8.sanim missing or no free foot over its deck\n"); return; }
     EditorDoc d;
     OpenTop(d, "KickFlip_RGS_regular_8.sanim");
     d.BoardTopHoldBegin(s, t);
@@ -228,7 +228,7 @@ TEST(foot_not_on_the_top_is_not_held) {
 // the owner's wedged foot (KickFlip_8, left foot, frame 38): where it is against the board (a measure, no rule)
 TEST(wedged_foot_of_kickflip_8_measured) {
     EditorDoc d;
-    if (!OpenTop(d, "KickFlip_RGS_regular_8.sanim")) return;
+    if (!OpenTop(d, "KickFlip_RGS_regular_8.sanim")) { std::printf("SKIPPED wedged foot: KickFlip_RGS_regular_8.sanim missing\n"); return; }
     for (float fps : {30.f, 60.f}) {
         const float t = 38.f / fps;
         if (t > d.clip().duration) continue;

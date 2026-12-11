@@ -31,10 +31,15 @@ BoardFeet EditorDoc::BlockedByBoard(int side, float t, const BoardFeet& f) const
     if (!footCollide || !rig_.Ok() || !BoardFeetOn() || side < 0 || side > 1) return f;
     BoardPose b;
     if (!BoardAt(t, b)) return f;   // no board recorded: nothing to bump into
-    float sw[2] = {-1.f, -1.f};
-    SeatWeightsAt(t, f, sw);
-    if (sw[side] >= 0.5f) return f;   // seated: the seating lays the sole on the deck
+    float sw[2] = {-1.f, -1.f}, trust[2] = {1.f, 1.f};
+    SeatWeightsAt(t, f, sw, trust);
+    // the GAME's foot seats this one: it rests on the deck, a little under the surface here and there, and is stopped only
+    // when it goes through (BoardSeatedPenetration). 2026-12-11 (review): such a foot was not collided at all
+    const bool seated = sw[side] >= 0.5f;
     const BoardFeet old = FeetAt(t);
+    // 2026-12-11: a heel up alone, where the deck can be touched: the mod's own rule keeps the toes out of it and bends
+    // them on it (pelvis.cpp, LiftOnDeck). The collider's tip point does not bend with them and would stop the ring: it is
+    // left out; the rest (heel, ball, edges, shin, trucks, wheels) still stops it
     float pts[kBoardSolidPoints][3] = {};   // the last pose's test points (shoe and shin)
     auto depth = [&](const BoardFeet& x) {
         std::vector<FTr> cs;
@@ -44,7 +49,8 @@ BoardFeet EditorDoc::BlockedByBoard(int side, float t, const BoardFeet& f) const
         if ((int)cs.size() != (int)skel_.names.size()) return 0.f;
         float radius[kBoardSolidPoints];
         BoardSolidPoints(cs.data(), rig_, side, pts, radius);
-        return BoardPenetration(cs.data(), rig_, side, b);
+        if (seated) return BoardSeatedPenetration(cs.data(), rig_, side, b);
+        return BoardPenetration(cs.data(), rig_, side, b, 0.f, ColliderTip(old, x, side, sw[side], trust[side]));
     };
     auto mix = [&](float u) {   // this side's values, u of the way from the stored ones to f
         BoardFeet x = f;
@@ -60,7 +66,7 @@ BoardFeet EditorDoc::BlockedByBoard(int side, float t, const BoardFeet& f) const
     };
     // a shoe already in it (an older clip) may move, never deeper; 3 mm for the deck's curves and the sole's points
     // 2026-12-10 (measured: 0.05 cm more at each step crept 0.8 cm into the board over a drag): never deeper than before
-    const float allow = std::max(0.3f, depth(old));
+    const float allow = std::max(kBoardTouch, depth(old));
     float from[kBoardSolidPoints][3];
     std::memcpy(from, pts, sizeof from);
     const float d1 = depth(f);
@@ -232,18 +238,21 @@ EditorDoc::FootContact EditorDoc::BoardFootContact(int side, float t) const {
     BoardPose b;
     if (!BoardAt(t, b)) return FootContact::None;
     const BoardFeet w = FeetAt(t);
+    std::vector<FTr> cs;
+    ComponentPose(t, cs, false);   // the pose as edited and shown
+    if ((int)cs.size() != BoneCount()) return FootContact::None;
+    const SoleTop top = SoleOverDeckTop(cs.data(), rig_, side, b);
     BoardPose deck;
     if (w.autoSeat && DeckFor(t, deck)) {   // the game's sole seats it here: the mod lays it on the deck (BoardFootFree)
         BoardFeet probe = w;
         if (!probe.Side(side)) probe.slide[side][0] = 1e-3f;
         float sw[2] = {-1.f, -1.f};
         SeatWeightsAt(t, probe, sw);
-        if (sw[side] >= 0.5f) return FootContact::Seated;
+        // 2026-12-11 (owner, Manual_RGS_regular: a foot slid 24 cm off the side, still called seated): and the sole as
+        // edited is still there: two of its points over the deck's outline, the lowest not hanging well over it
+        if (sw[side] >= 0.5f && top.inside >= 2 && top.gap < kSeatFull) return FootContact::Seated;
     }
-    std::vector<FTr> cs;
-    ComponentPose(t, cs, false);   // the pose as edited and shown
-    if ((int)cs.size() != BoneCount()) return FootContact::None;
-    if (SoleOnDeckTop(SoleOverDeckTop(cs.data(), rig_, side, b))) return FootContact::OnTop;
+    if (SoleOnDeckTop(top)) return FootContact::OnTop;
     if (BoardPenetration(cs.data(), rig_, side, b, 0.5f) > 0.f) return FootContact::Touching;
     return FootContact::Free;
 }

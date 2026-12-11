@@ -947,10 +947,13 @@ int Player::PostApply(FTr* cs, int n) {
         // game's sole off the deck in one frame); a foot not placed on the last frame starts from its gap's
         for (int s = 0; s < 2; s++) {
             if (!deck || !postFeet_.autoSeat || !postFeet_.Side(s)) { seatOk_[s] = false; continue; }
-            const float target = SeatTarget(SoleGapOverDeck(cs, rig_, s, postBoard_), postBoardRealOk_ ? DeckTrust(postBoard_.q, postBoardReal_) : 1.f) * postSeatGate_;   // 2026-12-10
+            const float trust = postBoardRealOk_ ? DeckTrust(postBoard_.q, postBoardReal_) : 1.f;
+            const float target = SeatTarget(SoleGapOverDeck(cs, rig_, s, postBoard_), trust) * postSeatGate_;   // 2026-12-10
+            trustW_[s] = seatOk_[s] ? Toward(trustW_[s], trust * postSeatGate_, postDt_ / kSeatBlendS) : trust * postSeatGate_;
             seatW_[s] = seatOk_[s] ? Toward(seatW_[s], target, postDt_ / kSeatBlendS) : target;
             seatOk_[s] = true;
             postFeet_.seatW[s] = seatW_[s];
+            postFeet_.trust[s] = trustW_[s];
         }
         const bool placed = ApplyBoardFeet(cs, n_, rig_, postFeet_, deck ? &postBoard_ : nullptr, &probe_);
         if (placed) count += 4;
