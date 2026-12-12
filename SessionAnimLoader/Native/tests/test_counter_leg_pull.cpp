@@ -80,19 +80,20 @@ TEST(counter_leg_pull_plays_leg_keys_at_55_percent) {
     CHECK(std::fabs(spineOn - 40.f) < 0.5f);    // not a leg bone: unchanged
 }
 
-TEST(counter_leg_pull_is_on_for_new_clips_only) {
+// 2026-12-12 (owner): never ticked by Studio; offered only on clips that still have leg keys
+TEST(counter_leg_pull_is_off_unless_chosen) {
     EditorDoc d;
     FigureVariant v; v.state = ST_Trick; v.trick = "InwardHeel";
     d.NewClip(v);
-    CHECK(d.clip().counterLegPull);
-    d.SetCounterLegPull(false);
     CHECK(!d.clip().counterLegPull);
+    CHECK(!d.HasLegKeys());
+    Track tr; tr.bone = "AMXX_L_Thigh"; tr.keys.push_back(Key{0.f, Quat{0, 0, 0, 1}, true});
+    d.clip().tracks.push_back(tr);
+    CHECK(d.HasLegKeys());
+    d.SetCounterLegPull(true);
+    CHECK(d.clip().counterLegPull);
     d.Undo();
-    CHECK(d.clip().counterLegPull);
-    // owner 2026-12-07: on for every new clip (a manual too)
-    v.state = ST_Manual; v.trick.clear();
-    d.NewClip(v);
-    CHECK(d.clip().counterLegPull);
+    CHECK(!d.clip().counterLegPull);
     // an older clip file without the field stays off
     CHECK(!ParsePull("").counterLegPull);
 }

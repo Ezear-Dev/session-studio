@@ -48,6 +48,31 @@ void App::InspectorCard(const ImVec2& pos, float w, float maxH) {
         ImGui::TextColored(subCol, "%s", sub.c_str());
         ImGui::Separator();
         ImGui::PushTextWrapPos(0.f);   // long lines wrap inside the card
+        if (doc_.HasLegKeys()) {   // made before the feet followed the game: warn, and offer what applies to leg keys only
+            ImGui::TextColored(theme::Warn, "%s", doc_.OldLegKeys() ? "This clip uses the old leg-key method: in game its feet do not follow the board."
+                                                                    : "This clip uses the old leg-key method: its legs are locked here and play as before in game.");
+            if (doc_.clip().mode == Mode::Additive) {   // play.counterLegPull acts on leg keys only; never ticked by Studio
+                bool pull = doc_.clip().counterLegPull;
+                if (ImGui::Checkbox("Counter the game's leg pull", &pull)) doc_.SetCounterLegPull(pull);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "In game, the skater's own leg moves toward the pose you add (measured on the Inward Heel),\nso leg changes show about twice as strong as here (arms are not affected).\nTicked: the mod plays your leg keys weaker, so the legs land about where you see them.\nOff unless you tick it.\nThe view here does not change. Needs mod v0.32 or later; an older mod ignores it.");
+            }
+            if (doc_.OldLegKeys()) {
+                if (ImGui::SmallButton("Convert to foot moves")) {
+                    if (doc_.HasPending()) Status("set or discard the pending change first (K)");
+                    else {
+                        float worst = 0.f, turned = 0.f;
+                        doc_.ConvertLegKeys(t_, &worst, &turned);
+                        char msg[160];
+                        if (worst > 1.f) snprintf(msg, sizeof(msg), "converted: a foot is %.1f cm from where it was, check it (Ctrl+Z to go back)", worst);
+                        else if (turned > 5.f) snprintf(msg, sizeof(msg), "converted: a foot is turned %.0f deg from how it was (limits of turn, heel lift, roll), check it (Ctrl+Z to go back)", turned);
+                        else snprintf(msg, sizeof(msg), "converted: the feet now follow the game's feet (Ctrl+Z to go back)");
+                        Status(msg);
+                    }
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Replaces the leg keys by moves from the game's own feet that give the same pose,\nso the feet follow the board in game. Save the clip to keep it.\nOn flips the pose may be out of reach of those moves: the message says how far a foot ended up.\nUntil then the clip plays as before in game.");
+            }
+            ImGui::Separator();
+        }
         if (clipPanel_) {
             InspectorClip();
             if (studio_) {
@@ -283,24 +308,6 @@ void App::InspectorBoardFeet() {
     ImGui::TextDisabled("%s", "Each foot snaps to the board by itself when its sole is near the deck. Pick a foot: the up arrow raises it off the board, the rings turn it.");
     ImGui::PopTextWrapPos();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Your feet are always moved FROM the game's own feet, so in game they keep following the board.\nA sole within 2 cm of the deck is seated on it (the toes bend with a heel lift); from 5 cm it is free\n(the whole shoe turns, the toes stay straight); in between it goes smoothly from one to the other.\nHeld pose: the same all the time. Not held: keyed at the playhead.\nThe game stays the real test: other mods move the body too.");
-    if (doc_.OldLegKeys()) {   // made before 2026-12-08: leg keys cut the feet loose from the board in game
-        ImGui::PushTextWrapPos(0.f);
-        ImGui::TextColored(theme::Warn, "%s", "The legs of this clip are posed by fixed keys: in game its feet do not follow the board.");
-        ImGui::PopTextWrapPos();
-        if (ImGui::SmallButton("Convert to foot moves")) {
-            if (doc_.HasPending()) Status("set or discard the pending change first (K)");
-            else {
-                float worst = 0.f, turned = 0.f;
-                doc_.ConvertLegKeys(t_, &worst, &turned);
-                char msg[160];
-                if (worst > 1.f) snprintf(msg, sizeof(msg), "converted: a foot is %.1f cm from where it was, check it (Ctrl+Z to go back)", worst);
-                else if (turned > 5.f) snprintf(msg, sizeof(msg), "converted: a foot is turned %.0f deg from how it was (limits of turn, heel lift, roll), check it (Ctrl+Z to go back)", turned);
-                else snprintf(msg, sizeof(msg), "converted: the feet now follow the game's feet (Ctrl+Z to go back)");
-                Status(msg);
-            }
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "Replaces the leg keys by moves from the game's own feet that give the same pose,\nso the feet follow the board in game. Save the clip to keep it.\nOn flips the pose may be out of reach of those moves: the message says how far a foot ended up.\nUntil then the clip plays as before in game.");
-    }
     PutOnBoardButton();
     bool changed = HasBoardFeet(doc_.clip());
     for (auto& tr : doc_.clip().tracks) changed = changed || IsLegBone(tr.bone);
@@ -344,11 +351,6 @@ void App::InspectorClip() {
             else doc_.SetHold(h, t_);
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A single pose, applied all the time over the game's animation\n(walking, pushing, riding...): nothing to loop. The time bar is only\nused to see the game animation. Unticked: keys over time, looping.\nGrinds and manuals: you edit at the middle of the move, Play shows the movement.");
-    }
-    if (c.mode == Mode::Additive) {   // 2026-12-07 (owner, InwardHeel): play.counterLegPull
-        bool pull = c.counterLegPull;
-        if (ImGui::Checkbox("Counter the game's leg pull", &pull)) doc_.SetCounterLegPull(pull);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", "In game, the skater's own leg moves toward the pose you add (measured on the Inward Heel),\nso leg changes show about twice as strong as here (arms are not affected).\nTicked: the mod plays your leg keys weaker, so the legs land about where you see them.\nOn by default for new clips; older clips keep it off until you tick it.\nThe view here does not change. Needs mod v0.32 or later; an older mod ignores it.");
     }
     if (FeetOnBoardKind(c.states)) InspectorBoardFeet();
     {   // 2026-12-06 (owner): what a pull keeps, for the whole studio (not saved in the clip)

@@ -121,6 +121,7 @@ public:
     bool IsLandingClip() const { return (clip_.states & ST_Landing) != 0 && !IsTrickClip(); }
     // 2026-12-08: a clip of those kinds whose legs are still posed by leg keys (made before): its feet do not follow the board
     bool OldLegKeys() const;
+    bool HasLegKeys() const;   // any clip kind: leg bone tracks, the method Studio no longer writes
     // its leg keys become moves from the game's foot (boardFeet) giving the same pose, at their key times (a held pose: at
     // t). One undo step. worstCm: the largest ankle miss; worstDeg: the largest turn of a foot from the keyed one (turn, lift
     // and roll have limits). false if there was nothing to convert

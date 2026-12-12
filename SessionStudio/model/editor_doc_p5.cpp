@@ -1407,6 +1407,11 @@ void EditorDoc::BoardFootLiftBy(int side, float deg, float t) {
     StoreFeet(side, t, w);
 }
 
+bool EditorDoc::HasLegKeys() const {
+    for (const Track& tr : clip_.tracks) if (IsLegBone(tr.bone) && !tr.keys.empty()) return true;
+    return false;
+}
+
 bool EditorDoc::OldLegKeys() const {
     if (!FeetFollowGame(clip_.states) || !rig_.Ok()) return false;
     for (const Track& tr : clip_.tracks) if (IsLegBone(tr.bone) && LegSide(tr.index) >= 0 && !tr.keys.empty()) return true;
